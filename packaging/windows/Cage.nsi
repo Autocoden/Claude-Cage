@@ -68,6 +68,7 @@ Var BackupDir
 Var ExistingInstall
 Var DesktopShortcutControl
 Var StartMenuShortcutsControl
+Var GPUBackendControl
 Var InstallationMutex
 Var TransactionRecord
 Var InstallPhase
@@ -187,6 +188,12 @@ Function LoadShortcutOptions
   ; Fresh installs enable both entries. Older installs inherit actual shortcuts.
   StrCpy $DesktopShortcut 1
   StrCpy $StartMenuShortcuts 1
+  StrCpy $GPUBackend 1
+  ClearErrors
+  ReadRegDWORD $0 HKCU "${UNINSTALL_KEY}" "GPUBackend"
+  ${IfNot} ${Errors}
+    StrCpy $GPUBackend $0
+  ${EndIf}
   ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "InstallLocation"
   ${If} $0 != ""
     StrCpy $DesktopShortcut 0
@@ -224,6 +231,9 @@ Function ShortcutOptionsPage
   ${NSD_CreateCheckbox} 0 36u 100% 16u "$(CageStartMenuShortcuts)"
   Pop $StartMenuShortcutsControl
   ${NSD_SetState} $StartMenuShortcutsControl $StartMenuShortcuts
+  ${NSD_CreateCheckbox} 0 64u 100% 16u "GPU (WSL2 / VirGL)"
+  Pop $GPUBackendControl
+  ${NSD_SetState} $GPUBackendControl $GPUBackend
   ${NSD_OnBack} ShortcutOptionsLeave
   nsDialogs::Show
 FunctionEnd
@@ -231,6 +241,7 @@ FunctionEnd
 Function ShortcutOptionsLeave
   ${NSD_GetState} $DesktopShortcutControl $DesktopShortcut
   ${NSD_GetState} $StartMenuShortcutsControl $StartMenuShortcuts
+  ${NSD_GetState} $GPUBackendControl $GPUBackend
 FunctionEnd
 
 Function SetDefaultInstallDirectory
@@ -613,6 +624,7 @@ Section "Cage" Main
   ${EndIf}
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "DesktopShortcut" $DesktopShortcut
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "StartMenuShortcuts" $StartMenuShortcuts
+  WriteRegDWORD HKCU "${UNINSTALL_KEY}" "GPUBackend" $GPUBackend
   ${If} $LANGUAGE != $InstallerSystemLanguage
     ; Seed a fresh profile after a successful interactive installation.
     nsExec::ExecToLog /TIMEOUT=10000 '"$INSTDIR\resources\cage.exe" interface-language --seed-windows-id "$LANGUAGE"'

@@ -17,7 +17,7 @@ governor = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(governor)
 
 try:
-    from Xlib import X, display
+    from Xlib import X, Xatom, display
     from Xlib.ext import xtest
 except ImportError:
     display = None
@@ -45,6 +45,11 @@ class PolicyTests(unittest.TestCase):
         self.assertAlmostEqual(governor.next_change(1), 2)
         self.assertAlmostEqual(governor.next_change(10), 170)
         self.assertIsNone(governor.next_change(500))
+
+    def test_visible_desktop_stays_at_full_rate_even_without_input(self):
+        self.assertEqual(governor.target_rate(500, visible=True), 60)
+        self.assertIsNone(governor.next_change(500, visible=True))
+        self.assertEqual(governor.target_rate(500, visible=False), 20)
 
     def test_only_its_own_modes_are_governed(self):
         self.assertTrue(governor.governed('fps30-2339x1368'))
@@ -208,7 +213,7 @@ class DisplayTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         number = next(n for n in range(120, 200) if not os.path.exists(f'/tmp/.X11-unix/X{n}'))
         self.activity = self.temp.name + '/activity/a.sock'
-        self.env = dict(os.environ, DISPLAY=f':{number}', CAGE_DISPLAY_ACTIVITY=self.activity)
+        self.env = dict(os.environ, DISPLAY=f':{number}', CAGE_DISPLAY_ACTIVITY=self.activity, CAGE_DISPLAY_KEEP_VISIBLE='1')
         self.env.pop('XAUTHORITY', None)
         server = subprocess.Popen(['Xtigervnc', f':{number}', '-geometry', '800x600', '-depth', '24', '-rfbport', '-1',
                                    '-rfbunixpath', self.temp.name + '/d.sock', '-nolisten', 'tcp', '-SecurityTypes', 'None'],
@@ -290,6 +295,21 @@ class DisplayTests(unittest.TestCase):
         xtest.fake_input(self.conn, X.KeyRelease, code)
         self.conn.sync()
         self.assertEqual(self.wait(60), original)
+
+    def test_viewer_visibility_holds_full_rate_until_hidden(self):
+        self.wait(20)
+        visible = self.conn.intern_atom(governor.VIEW_VISIBLE)
+        self.root.change_property(visible, Xatom.CARDINAL, 32, [1])
+        self.conn.sync()
+        self.wait(60)
+        time.sleep(.65)  # Past the shortened active timeout and without input.
+        self.assertEqual(self.current()[1], 60)
+        self.resize(1024, 768)
+        self.wait(60, (1024, 768))
+        self.root.change_property(visible, Xatom.CARDINAL, 32, [0])
+        self.conn.sync()
+        self.wait(30, (1024, 768))
+        self.wait(20, (1024, 768))
 
     def test_a_write_to_the_activity_socket_is_viewer_input(self):
         original = self.current()[0]

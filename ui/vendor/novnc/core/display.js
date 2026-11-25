@@ -11,7 +11,7 @@ import Base64 from "./base64.js";
 import { toSigned32bit } from './util/int.js';
 
 export default class Display {
-    constructor(target) {
+    constructor(target, onCanvasUpdated) {
         this._drawCtx = null;
 
         this._renderQ = [];  // queue drawing actions for in-oder rendering
@@ -27,6 +27,7 @@ export default class Display {
 
         // The visible canvas
         this._target = target;
+        this._onCanvasUpdated = onCanvasUpdated;
 
         if (!this._target) {
             throw new Error("Target must be set");
@@ -289,6 +290,7 @@ export default class Display {
                 this._targetCtx.drawImage(this._backbuffer,
                                           x, y, w, h,
                                           vx, vy, w, h);
+                this._onCanvasUpdated?.(this._target.width, this._target.height);
             }
 
             this._damageBounds.left = this._damageBounds.top = 65535;

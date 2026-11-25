@@ -61,7 +61,8 @@ func (s *Server) guestProfileOptions(w http.ResponseWriter, r *http.Request) {
 		HostOS      string                    `json:"host_os"`
 		Container   bool                      `json:"container"`
 		AudioModels []guestprofile.AudioModel `json:"audio_models"`
-	}{p, p == nil && !exists && !s.busy(), runtime.GOOS, containerenv.Configured(s.profile), guestprofile.AudioModels()})
+		GPUDefault  string                    `json:"gpu_default,omitempty"`
+	}{p, p == nil && !exists && !s.busy(), runtime.GOOS, containerenv.Configured(s.profile), guestprofile.AudioModels(), s.guestGPUDefault()})
 }
 
 func (s *Server) hasGuestEnvironment(ctx context.Context) (bool, error) {
@@ -117,12 +118,25 @@ func (s *Server) prepareGuestProfile(options *guestprofile.Options) error {
 	o := guestprofile.Options{}
 	if options != nil {
 		o = *options
-		if o.GPUBackend == "virgl" {
-			if err := vm.CheckVirGLHost(); err != nil {
-				return err
-			}
+	}
+	if o.GPUBackend == "" {
+		o.GPUBackend = s.guestGPUDefault()
+	}
+	if o.GPUBackend == "virgl" {
+		if err := o.Validate(); err != nil {
+			return err
+		}
+		if err := vm.CheckVirGLHost(); err != nil {
+			return err
 		}
 	}
 	_, err = guestprofile.Create(s.profile, o)
 	return err
+}
+
+func (s *Server) guestGPUDefault() string {
+	if isGPUWorkbenchProfile(s.profile) {
+		return "virgl"
+	}
+	return ""
 }

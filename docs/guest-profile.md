@@ -41,7 +41,7 @@ Vulkan 和 OpenGL 后端依赖环境中实际可用的驱动，不代表物理 G
 
 选择 Vulkan 或 OpenGL 时，浏览器请求使用所选后端，并通过 `--enable-zero-copy` 请求零拷贝上传。Chromium 根据驱动能力和兼容性屏蔽列表决定是否使用 GPU 栅格化，Canvas 2D 加速还取决于页面的绘制方式。自动模式和 SwiftShader 沿用各自的默认上传方式。
 
-Linux 主机的新建虚拟机可额外选择 VirGL：使用 QEMU `egl-headless` 和加速版 virtio GPU，客机通过 Mesa、TigerVNC 的 DRI3 render node 提供 OpenGL 渲染。创建前检查当前用户是否可打开宿主 DRM render 节点；置备时检查客机 `/dev/dri/renderD128`、VNC 参数支持和浏览器账户访问权限，缺少条件会明确失败。不会修改宿主驱动、设备权限或防火墙。该路径未接入 Venus/Gfxstream，不能与 Vulkan 选项组合。驱动仍会报告 VirGL；这不是从显卡型号库中任选一款物理 GPU 的实现。
+Linux 主机的新建虚拟机可选择 VirGL，使用 QEMU `egl-headless` 和加速版 virtio GPU。Cage 在宿主检查 DRM render 节点权限和 QEMU 后端，在客机核对 `/dev/dri/renderD128`、TigerVNC 的 `-rendernode` 选项，以及工作账户和浏览器账户的访问权限。默认和独立账号 Claude Desktop 都通过 TigerVNC DRI3 请求 ANGLE OpenGL，启动前用 `glxinfo` 检查直接渲染和软件回退。VirGL 选项适用于 OpenGL。 [Linux 预检与启用步骤](linux.md#启用-virgl-图形加速)
 
 浏览器保持实际安装版本的原生 UA 与 Client Hints，不拼接随机浏览器版本、操作系统或显卡型号。桌面浏览器的 UA 通常不包含实体主板型号，修改字符串不能提供与该硬件一致的渲染行为。
 
@@ -57,7 +57,7 @@ Linux 主机的新建虚拟机可额外选择 VirGL：使用 QEMU `egl-headless`
 
 - 浏览器在本地诊断文档核对 UA 与 Client Hints 的主版本和平台、显示信息、Canvas 已知颜色与字体样本校验值、WebGL 着色器编译及参考像素，并区分软件渲染、虚拟 GPU 和驱动报告的渲染器。
 - Linux 同时核对实际主机名、工作账户、主目录和音频输出描述。浏览器音频标签受权限限制；检测不申请麦克风权限，缺少标签时显示“未观测”。诊断文档视口不等于用户当前窗口尺寸，也不用于验证初始窗口大小。
-- Claude Desktop 核对可获得的安装、版本和运行状态，以及 Linux 系统配置。官方应用没有受支持的应用内渲染自检接口，因此其内部渲染器明确显示“未观测”；不会把浏览器探针结果当作 Desktop 内部证据。
+- Claude Desktop 核对可获得的安装、版本和运行状态，以及 Linux 系统配置。VirGL 模式额外显示默认 Desktop 的 X11 直接 OpenGL 探测结果。官方应用的内部渲染器仍标为“未观测”。
 
 检测不读取登录资料、设备 ID 或序列号，不为 Desktop 注入代码或开启调试端口，不进行外部指纹查询。结果用于发现配置不一致、渲染错误和软件回退，不提供“真实物理设备”或匿名性认证。相同 Canvas 校验值也不单独判为失败。
 

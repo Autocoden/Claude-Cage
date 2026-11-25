@@ -25,6 +25,9 @@ $sevenZip = Get-BuildCommand @('7z.exe', '7zz', '7z')
 if (-not $SkipBuild) { & (Join-Path $PSScriptRoot 'build-windows.ps1') -Release:$Release -Sign:$Sign -OutputDirectory $AppDirectory -DependencyCache $DependencyCache }
 if ((Get-Content -LiteralPath (Join-Path $AppDirectory 'Cage.install-id') -Raw) -ne 'io.github.lee-xeo.claude-cage') { throw 'Invalid Cage app directory.' }
 if ((Get-Content -LiteralPath (Join-Path $AppDirectory 'version.txt') -Raw).Trim() -ne $version) { throw 'App version differs from VERSION; rebuild before packaging.' }
+foreach ($component in @('resources/gpu/cage', 'resources/gpu/mihomo')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $AppDirectory $component) -PathType Leaf)) { throw "Missing GPU backend component $component. Rebuild Windows Cage before packaging." }
+}
 $signTool = $null
 $qemuRuntime = Join-Path $AppDirectory 'resources/runtime/qemu'
 if ($signed) {

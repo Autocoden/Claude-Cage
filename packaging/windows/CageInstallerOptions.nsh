@@ -3,6 +3,7 @@ Var CageOptionError
 Var UpdateMode
 Var DesktopShortcut
 Var StartMenuShortcuts
+Var GPUBackend
 Var DiagnosticFile
 
 ; NSIS consumes /D= and everything after it before setting $CMDLINE.
@@ -107,6 +108,10 @@ Function ParseCageInstallOptions
         ${EndIf}
       ${ElseIf} $8 == "/DIAGNOSTICS="
         StrCpy $DiagnosticFile $5 "" 13
+      ${ElseIf} $5 == "/GPU=0"
+        StrCpy $GPUBackend 0
+      ${ElseIf} $5 == "/GPU=1"
+        StrCpy $GPUBackend 1
       ${Else}
         StrCpy $6 $5 3
         ${If} $6 == "/D="

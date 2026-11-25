@@ -20,7 +20,7 @@ import { terminalClipboardText } from "./terminal-clipboard.mjs";
 import { sendFiles, shellFilePaths } from "./file-transfer";
 import { installRemoteInput } from "./remote-input";
 import { useWindowVisibility } from "./window-visibility";
-import { displayGeometry, displaySizeSync, watchPixelRatio } from "./remote-display.mjs";
+import { displayFrameStats, displayGeometry, displaySizeSync, watchPixelRatio } from "./remote-display.mjs";
 import { guestKeys } from "./guest-keys.mjs";
 import { RefreshCw, Clipboard, ArrowUpRight } from "lucide-react";
 import { SessionAccount } from "./session-account";
@@ -39,7 +39,8 @@ export const RemoteView = forwardRef(function RemoteView(
     rfb = useRef(),
     input = useRef(),
     current = useRef({ visible, keyboard, onStatus, onFallback }),
-    displayResize = useRef();
+    displayResize = useRef(),
+    frameStats = useRef();
   current.current = { visible: screenVisible && focused, keyboard, systemClipboard, tabId, onStatus, onFallback, zoom };
   const failures = useRef(0);
   const [connection, setConnection] = useState("connecting"),
@@ -49,6 +50,7 @@ export const RemoteView = forwardRef(function RemoteView(
   useEffect(() => { input.current?.cancelCopy(); }, [copyScope]);
   useImperativeHandle(ref, () => ({
     focus: () => rfb.current?.focus(),
+    displayStats: () => frameStats.current?.snapshot(),
     edit: (action) =>
       input.current?.focused()
         ? input.current?.edit(action)
@@ -93,6 +95,8 @@ export const RemoteView = forwardRef(function RemoteView(
           runtimeSocketURL(`${desktopPrefix}/vnc`),
           {
             credentials: { password }, cageBrowserDisplay: !desktop,
+            cageNativeMouseCursor: true,
+            cageCanvasUpdated: desktop ? (width, height) => frameStats.current?.updated(width, height) : undefined,
             // The Linux browser scrolls its page by the distance of a trackpad
             // gesture. A menu or a second pane declines it and gets wheel steps.
             cageWheelSink: !desktop && pixel_wheel === true
@@ -112,6 +116,7 @@ export const RemoteView = forwardRef(function RemoteView(
         client.addEventListener("connect", () => {
           if (disposed) return;
           failures.current = 0;
+          if (desktop) frameStats.current = displayFrameStats();
           setConnection("connected");
           sizeSync = displaySizeSync(
             async (size) => {
@@ -238,6 +243,8 @@ export const RemoteView = forwardRef(function RemoteView(
           resizeObserver?.disconnect();
           unwatchDensity?.();
           displayResize.current = null;
+          frameStats.current?.dispose();
+          frameStats.current = null;
           retry();
         });
         client.addEventListener("securityfailure", () => {
@@ -251,6 +258,8 @@ export const RemoteView = forwardRef(function RemoteView(
       disposed = true;
       sizeSync?.dispose();
       displayResize.current = null;
+      frameStats.current?.dispose();
+      frameStats.current = null;
       clearTimeout(reconnectTimer);
       resizeObserver?.disconnect();
       unwatchDensity?.();

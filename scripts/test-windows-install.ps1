@@ -54,11 +54,20 @@ New-Item -ItemType Directory -Path $target | Out-Null
 Run-Installer
 Assert-PersonalData
 Assert-Shortcuts $true $true
+if ((Get-ItemPropertyValue -LiteralPath $savedKey -Name GPUBackend) -ne 1) { throw 'Fresh installation must default to GPU.' }
 if (-not (Test-Path -LiteralPath (Join-Path $target 'Cage.exe'))) { throw 'Installer did not create Cage.exe.' }
 Invoke-BuildTool (Join-Path $target 'resources/cage.exe') @('--help')
 Invoke-BuildTool (Join-Path $target 'resources/cage.exe') @('verify-vm-assets')
 Invoke-BuildTool (Join-Path $target 'resources/cage.exe') @('verify-web-assets')
 Invoke-BuildTool (Join-Path $target 'resources/mihomo.exe') @('-v')
+foreach ($component in @('cage', 'mihomo')) {
+    $file = [IO.File]::OpenRead((Join-Path $target "resources/gpu/$component"))
+    try {
+        $magic = [byte[]]::new(4)
+        $file.ReadExactly($magic)
+        if ([Convert]::ToHexString($magic) -ne '7F454C46') { throw "GPU component $component is not a Linux ELF executable." }
+    } finally { $file.Dispose() }
+}
 $qemu = Join-Path $target 'resources/runtime/qemu'
 function Assert-InstalledQemu {
     if ($RequireSignedQemu) {

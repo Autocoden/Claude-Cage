@@ -116,6 +116,15 @@ var chromeMajor = regexp.MustCompile(`(?:Chrome|Chromium|Edg)/([0-9]+)\.`)
 var softwareRenderer = regexp.MustCompile(`(?i)swiftshader|llvmpipe|softpipe|software|\bwarp\b|basic render`)
 var virtualRenderer = regexp.MustCompile(`(?i)virgl|paravirtual|virtio`)
 
+func desktopVirGLEvidence(renderer string) deviceCheckItem {
+	item := deviceCheckItem{"desktop-display-gl", "Desktop X11 OpenGL", "unknown", "未获取到本次 Desktop 会话的 OpenGL 探测结果。"}
+	if renderer != "" && publicDeviceText(renderer, 512) && strings.Contains(strings.ToLower(renderer), "virgl") && !softwareRenderer.MatchString(renderer) && !strings.Contains(strings.ToLower(renderer), "lavapipe") {
+		item.State = "passed"
+		item.Evidence = "Desktop 画面的 OpenGL 测试程序已使用 VirGL：" + renderer
+	}
+	return item
+}
+
 func evaluateDevice(p *guestprofile.Profile, v *deviceObservation) ([]deviceCheckItem, string) {
 	if !v.valid() {
 		return []deviceCheckItem{{"browser-evidence", "浏览器观测", "unknown", "客机尚未提供完整、有效的本地观测数据；请更新组件后重测。"}}, "unobserved"
@@ -309,6 +318,15 @@ func (s *Server) deviceCheck(w http.ResponseWriter, r *http.Request) {
 				evidence = "已观测到 Claude Desktop 运行状态及版本 " + state.Version
 			}
 			report.Checks = append(report.Checks, deviceCheckItem{"desktop-process", "Claude Desktop 应用", status, evidence})
+		}
+		if p != nil && p.GPUBackend == "virgl" {
+			var renderer string
+			if state != nil && state.Running {
+				if data, e := s.guestQuick(ctx, "head -c 513 /run/cage-desktop/virgl-renderer"); e == nil {
+					renderer = strings.TrimSpace(string(data))
+				}
+			}
+			report.Checks = append(report.Checks, desktopVirGLEvidence(renderer))
 		}
 		report.Checks = append(report.Checks, deviceCheckItem{"desktop-renderer", "Claude Desktop 内部渲染器", "unknown", "官方应用没有受支持的本地渲染自检接口；未读取登录资料、注入代码或开启调试端口，未用浏览器结果代替应用内观测。"})
 	} else {

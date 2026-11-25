@@ -99,5 +99,8 @@ func (p *Profile) GraphicsFlags() []string {
 	case "software":
 		return []string{"--use-gl=angle", "--use-angle=swiftshader"}
 	}
+	if p.GPUBackend == "virgl" {
+		return []string{"--use-gl=angle", "--use-angle=gl", "--enable-zero-copy"}
+	}
 	return nil
 }

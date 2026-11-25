@@ -19,9 +19,10 @@ OutFile "${SETUP}"
 Function .onInit
   StrCpy $DesktopShortcut "1"
   StrCpy $StartMenuShortcuts "1"
+  StrCpy $GPUBackend "1"
   Call ParseCageInstallOptions
   FileOpen $0 "${REPORT}" w
-  FileWrite $0 "$CageInstallDirectory|$DesktopShortcut|$StartMenuShortcuts|$UpdateMode|$DiagnosticFile|$CageOptionError"
+  FileWrite $0 "$CageInstallDirectory|$DesktopShortcut|$StartMenuShortcuts|$UpdateMode|$DiagnosticFile|$GPUBackend|$CageOptionError"
   FileClose $0
   ${If} $CageOptionError != ""
     SetErrorLevel 2
@@ -42,8 +43,11 @@ SectionEnd
             }
         } finally { $process.Dispose() }
     }
-    Check-InstallerOptions '/S /UPDATE /DESKTOPSHORTCUT=0 /STARTMENUSHORTCUT=1 /DIAGNOSTICS="D:\Test Folder\report.json" /D=D:\Cage Builds\Cage' 0 '^D:\\Cage Builds\\Cage\|0\|1\|1\|D:\\Test Folder\\report\.json\|$'
-    Check-InstallerOptions '/S /STARTMENUSHORTCUT=0 /DESKTOPSHORTCUT=1' 0 '^\|1\|0\|0\|\|$'
+    Check-InstallerOptions '/S /UPDATE /DESKTOPSHORTCUT=0 /STARTMENUSHORTCUT=1 /DIAGNOSTICS="D:\Test Folder\report.json" /D=D:\Cage Builds\Cage' 0 '^D:\\Cage Builds\\Cage\|0\|1\|1\|D:\\Test Folder\\report\.json\|1\|$'
+    Check-InstallerOptions '/S /STARTMENUSHORTCUT=0 /DESKTOPSHORTCUT=1' 0 '^\|1\|0\|0\|\|1\|$'
+    Check-InstallerOptions '/S /GPU=0' 0 '^\|1\|1\|0\|\|0\|$'
+    Check-InstallerOptions '/S /GPU=1' 0 '^\|1\|1\|0\|\|1\|$'
+    Check-InstallerOptions '/S /GPU=2' 2 'Unknown installer option'
     Check-InstallerOptions '/S /UPDATE /D=D:\Cage /DESKTOPSHORTCUT=0 /STARTMENUSHORTCUT=0' 2 '/D= must be the last option'
     Check-InstallerOptions '/S /D=D:\Cage /D=D:\Other' 2 '/D= must be the last option'
     Check-InstallerOptions '/S /D="D:\Cage Builds\Cage"' 2 '/D= must be the last option'

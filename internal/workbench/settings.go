@@ -282,6 +282,10 @@ func mountableEnvironmentDir(dir string) error {
 }
 
 func validateWorkspace(path, profile string) (string, error) {
+	path, err := gpuProjectPath(profile, path)
+	if err != nil {
+		return "", err
+	}
 	home, _ := os.UserHomeDir()
 	if strings.HasPrefix(path, "~/") {
 		path = filepath.Join(home, path[2:])
@@ -329,6 +333,9 @@ func validateWorkspace(path, profile string) (string, error) {
 		}
 	}
 	if err := validateHostProjectData(abs, profile); err != nil {
+		return "", err
+	}
+	if err := protectGPUWindowsPaths(profile, abs); err != nil {
 		return "", err
 	}
 	return abs, nil

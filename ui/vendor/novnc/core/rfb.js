@@ -244,7 +244,9 @@ export default class RFB extends EventTargetMixin {
         this._screen.appendChild(this._canvas);
 
         // Cursor
-        this._cursor = new Cursor(options.cageBrowserDisplay || options.cageCursorFallback ? 'default' : 'none');
+        this._cursor = new Cursor(options.cageBrowserDisplay || options.cageCursorFallback ? 'default' : 'none', {
+            preferNativeMouse: options.cageNativeMouseCursor,
+        });
 
         // XXX: TightVNC 2.8.11 sends no cursor at all until Windows changes
         // it. Result: no cursor at all until a window border or an edit field
@@ -273,7 +275,7 @@ export default class RFB extends EventTargetMixin {
         // before this point, since this can throw an exception
         try {
             const DisplayClass = options.cageBrowserDisplay ? CageBrowserDisplay : Display;
-            this._display = new DisplayClass(this._canvas);
+            this._display = new DisplayClass(this._canvas, options.cageCanvasUpdated);
         } catch (exc) {
             Log.Error("Display exception: " + exc);
             throw exc;

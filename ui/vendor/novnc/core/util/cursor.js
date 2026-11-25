@@ -9,9 +9,11 @@ import { supportsCursorURIs, isTouchDevice } from './browser.js';
 const useFallback = !supportsCursorURIs || isTouchDevice;
 
 export default class Cursor {
-    constructor(fallback = 'none') {
+    constructor(fallback = 'none', { preferNativeMouse = false } = {}) {
         this._target = null;
         this._fallback = fallback === 'default' ? 'default' : 'none';
+        this._preferNativeMouse = preferNativeMouse && supportsCursorURIs && useFallback;
+        this._drawOverlay = useFallback && !this._preferNativeMouse;
 
         this._canvas = document.createElement('canvas');
 
@@ -35,6 +37,7 @@ export default class Cursor {
             'mouseleave': this._handleMouseLeave.bind(this),
             'mousemove': this._handleMouseMove.bind(this),
             'mouseup': this._handleMouseUp.bind(this),
+            'pointermove': this._restoreNativeMouse.bind(this),
         };
     }
 
@@ -44,6 +47,10 @@ export default class Cursor {
         }
 
         this._target = target;
+        this._drawOverlay = useFallback && !this._preferNativeMouse;
+        if (this._preferNativeMouse) {
+            this._hideCursor();
+        }
 
         if (useFallback) {
             document.body.appendChild(this._canvas);
@@ -69,6 +76,7 @@ export default class Cursor {
             this._target.removeEventListener('mouseleave', this._eventHandlers.mouseleave, options);
             this._target.removeEventListener('mousemove', this._eventHandlers.mousemove, options);
             this._target.removeEventListener('mouseup', this._eventHandlers.mouseup, options);
+            this._target.removeEventListener('pointermove', this._eventHandlers.pointermove);
 
             if (document.contains(this._canvas)) {
                 document.body.removeChild(this._canvas);
@@ -98,12 +106,21 @@ export default class Cursor {
         ctx.clearRect(0, 0, w, h);
         ctx.putImageData(img, 0, 0);
 
-        if (useFallback) {
+        if (this._drawOverlay) {
             this._updatePosition();
         } else {
-            let url = this._canvas.toDataURL();
-            this._target.style.cursor = 'url(' + url + ')' + hotx + ' ' + hoty + ', default';
+            this._showNativeCursor();
         }
+    }
+
+    _showNativeCursor() {
+        if (!this._canvas.width || !this._canvas.height) {
+            this._target.style.cursor = this._fallback;
+            return;
+        }
+        const url = this._canvas.toDataURL();
+        const { x, y } = this._hotSpot;
+        this._target.style.cursor = 'url(' + url + ')' + x + ' ' + y + ', default';
     }
 
     clear() {
@@ -122,6 +139,13 @@ export default class Cursor {
         if (!useFallback) {
             return;
         }
+        // noVNC calls move for emulated touch gestures. Use the overlay for
+        // those gestures and hand the cursor back to the OS on real mouse input.
+        if (!this._drawOverlay) {
+            this._drawOverlay = true;
+            this._target.style.cursor = this._fallback;
+            this._target.addEventListener('pointermove', this._eventHandlers.pointermove, { passive: true });
+        }
         // clientX/clientY are relative the _visual viewport_,
         // but our position is relative the _layout viewport_,
         // so try to compensate when we can
@@ -137,6 +161,16 @@ export default class Cursor {
         this._updateVisibility(target);
     }
 
+    _restoreNativeMouse(event) {
+        if (event.pointerType !== 'mouse') {
+            return;
+        }
+        this._target.removeEventListener('pointermove', this._eventHandlers.pointermove);
+        this._drawOverlay = false;
+        this._hideCursor();
+        this._showNativeCursor();
+    }
+
     _handleMouseOver(event) {
         // This event could be because we're entering the target, or
         // moving around amongst its sub elements. Let the move handler
@@ -150,6 +184,9 @@ export default class Cursor {
     }
 
     _handleMouseMove(event) {
+        if (!this._drawOverlay) {
+            return;
+        }
         this._updateVisibility(event.target);
 
         this._position.x = event.clientX - this._hotSpot.x;
@@ -159,6 +196,9 @@ export default class Cursor {
     }
 
     _handleMouseUp(event) {
+        if (!this._drawOverlay) {
+            return;
+        }
         // We might get this event because of a drag operation that
         // moved outside of the target. Check what's under the cursor
         // now and adjust visibility based on that.
@@ -226,6 +266,9 @@ export default class Cursor {
     }
 
     _updateVisibility(target) {
+        if (!this._drawOverlay) {
+            return;
+        }
         // When the cursor target has capture we want to show the cursor.
         // So, if a capture is active - look at the captured element instead.
         if (this._captureIsActive()) {

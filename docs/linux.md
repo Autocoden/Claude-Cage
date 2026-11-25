@@ -56,6 +56,25 @@ Linux 使用 Ctrl 快捷键：`Ctrl+O` 打开项目，`Ctrl+T` 新建网页，`C
 
 浏览器上传使用本机文件选择窗口，下载可通过 GTK“另存为”选择保存位置。侧栏“下载”提供打开文件、打开所在文件夹和再次另存为；文件按当前桌面关联的应用打开。操作与限制见[浏览器上传与下载](getting-started.md#浏览器上传与下载)。
 
+## 启用 VirGL 图形加速
+
+安装宿主 GPU 驱动和发行版提供的 QEMU OpenGL 图形组件。Debian 12 和 Ubuntu 22.04/24.04 通常使用 `qemu-system-gui`，Debian 13 将 OpenGL 模块拆分到 `qemu-system-modules-opengl`。在 Linux x86_64 宿主上，可以用下列命令确认 QEMU 已提供所需后端：
+
+```sh
+qemu-system-x86_64 -display help
+qemu-system-x86_64 -device virtio-vga-gl,help
+```
+
+确认第一条列出 `egl-headless`，第二条能列出设备选项，当前用户可读写 `/dev/kvm` 和宿主的 `/dev/dri/renderD*`。在新建环境的「系统与存储」内展开初始设备配置，选择 **QEMU VirGL + DRI3**。已经选择 VirGL 的环境可以更新组件后重启，再重新打开 Desktop。
+
+### WSL2 内运行 Linux Cage 后台
+
+运行 Linux 版 Cage 后台的 WSL2 发行版需要支持嵌套 KVM 和 WSL 的 D3D12 GPU 驱动。运行后台的 Linux 用户须能读写 `/dev/kvm` 和 `/dev/dxg`。在 Debian 上安装 `qemu-system-x86`、`qemu-system-gui`、`qemu-utils`、`ovmf`、`xvfb`、`xauth` 和 `mesa-utils`，并为新建环境选择 **QEMU VirGL + DRI3**。Cage 为 VirGL 环境选择带有 VirtIO GPU 驱动的 Debian 标准内核镜像。
+
+Cage 在私有 Xvfb 上核验 D3D12 硬件渲染，然后在该显示上启动内层 QEMU。Claude Desktop 仍在内层 Cage 虚拟机运行，通过工作台的 Desktop 视图访问。Windows 完整安装包会为全新 GPU 安装启动专用 WSL 后台。自行管理的 Linux 后台可通过工作台的远程连接入口接入。
+
+默认 Desktop 和独立账号 Desktop 都会通过 TigerVNC DRI3 使用客机的虚拟 GPU，并在启动前核验 X11 的直接 OpenGL 渲染。打开默认 Desktop 后，可以在安全检查面板点击「检测 Claude Desktop」查看 `Desktop X11 OpenGL` 的实际渲染器。此项验证 X11 渲染路径。评估滚动性能时，还可以看工作台状态栏的画面更新帧率。见[客机图形选项](guest-profile.md#图形选项的含义)。
+
 ## 更新与卸载
 
 Linux 版本通过系统安装包手动更新。应用内更新入口显示更新方式，不自动替换系统文件。先保存文件、停止环境并退出 Cage，再安装新版 `.deb`。安装器发现已安装的 Cage、控制服务或代理进程仍运行时，会拒绝覆盖并提示退出。

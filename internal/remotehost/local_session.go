@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -14,16 +15,28 @@ import (
 // ticket has been exchanged. It shares the SSH transport's cookie, origin,
 // redirect and stream cancellation rules. Closing it only closes this view.
 func LocalSession(ctx context.Context, origin string, manifest PublicManifest, jar http.CookieJar) (*Session, error) {
+	return LocalSessionWithDial(ctx, origin, manifest, jar, nil)
+}
+
+// LocalSessionWithDial transports local controller traffic through a private host bridge when provided.
+func LocalSessionWithDial(ctx context.Context, origin string, manifest PublicManifest, jar http.CookieJar, dialPort func(context.Context, int) (net.Conn, error)) (*Session, error) {
 	u, err := url.Parse(origin)
 	if err != nil || u.Scheme != "http" || u.Hostname() != "localhost" || u.Port() == "" || u.User != nil || origin != "http://"+u.Host || jar == nil || len(jar.Cookies(u)) == 0 {
 		return nil, errors.New("本机控制服务会话无效")
 	}
 	endpoint := net.JoinHostPort("127.0.0.1", u.Port())
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || port < 1 || port > 65535 {
+		return nil, errors.New("本机控制服务端口无效")
+	}
 	dial := &net.Dialer{Timeout: 5 * time.Second}
 	life, cancel := context.WithCancel(ctx)
 	base := &http.Transport{MaxIdleConnsPerHost: 16, IdleConnTimeout: time.Minute, ResponseHeaderTimeout: 30 * time.Second, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 		if network != "tcp" || address != u.Host {
 			return nil, errors.New("本机服务地址已改变")
+		}
+		if dialPort != nil {
+			return dialPort(ctx, port)
 		}
 		conn, err := dial.DialContext(ctx, "tcp4", endpoint)
 		if errors.Is(err, connectionRefused) {

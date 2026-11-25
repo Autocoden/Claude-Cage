@@ -44,7 +44,7 @@ import { InitializationGate } from "./initialization";
 import { ProjectRecovery } from "./project-recovery";
 import { DesktopPanes, useAccountDesktops } from "./account-desktops";
 import { desktopTitle, mergedDefaultInstance } from "./account-desktop-state.mjs";
-import { ClaudeDesktop } from "./claude-desktop";
+import { ClaudeDesktop, DesktopDisplayStats } from "./claude-desktop";
 import { ClaudeAccountsPanel, useClaudeAccounts } from "./claude-accounts";
 import { AccountProvider, AccountGate, useAccount } from "./account";
 import { BrowserHeader, BrowserTabRail, TerminalHeader, ExpandSidebar, ExpandPane } from "./pane-headers";
@@ -2255,6 +2255,8 @@ function App() {
               enabled={running && !busy && !connectionError && windowVisible}
             />
             <span className="status-spacer" />
+            {desktopOpen && !accountDesktops.panes.length && !settingsOpen && !managementPage && windowVisible &&
+              <DesktopDisplayStats remoteRef={remote} />}
             <MicrophoneIndicator mic={mic} />
             <AudioControls audio={audio} />
             <EnvironmentClock timezone={settings.timezone} clock12Hour={settings.clock_12_hour} />

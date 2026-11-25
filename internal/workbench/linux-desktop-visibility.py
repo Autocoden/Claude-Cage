@@ -28,7 +28,7 @@ def visibility(show):
     # managed session is ready. Previously hidden windows can always restore.
     if not (runtime / 'keyring-ready').exists() and not (runtime / 'hidden-windows.json').exists():
         return
-    from Xlib import X, display, error, protocol
+    from Xlib import X, Xatom, display, error, protocol
     os.environ.update(DISPLAY=':78', XAUTHORITY=str(runtime / 'Xauthority'))
     os.umask(0o077)
     with (runtime / 'visibility.lock').open('a') as lock:
@@ -36,6 +36,8 @@ def visibility(show):
         connection = display.Display()
         try:
             root = connection.screen().root
+            visible_atom = connection.intern_atom('_CAGE_DESKTOP_VIEW_VISIBLE')
+            root.change_property(visible_atom, Xatom.CARDINAL, 32, [int(show)])
             pid_atom = connection.intern_atom('_NET_WM_PID')
             saved_file = runtime / 'hidden-windows.json'
             saved = json.loads(saved_file.read_text()) if saved_file.exists() else {'windows': {}, 'active': 0}

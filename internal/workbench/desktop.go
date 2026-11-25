@@ -10,6 +10,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/vm"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -78,11 +79,27 @@ func openController(profile string) (*controllerClient, error) {
 		return nil, err
 	}
 	var record controlFile
-	if json.Unmarshal(b, &record) != nil || record.Port < 1024 || record.Port > 65535 || len(record.Token) != 64 || record.PID < 1 {
+	if json.Unmarshal(b, &record) != nil {
+		return nil, errors.New("后台记录无效，请保留现有环境并检查私有配置。")
+	}
+	return desktopControllerClient(profile, record, nil)
+}
+
+func desktopControllerClient(profile string, record controlFile, dial func(context.Context, int) (net.Conn, error)) (*controllerClient, error) {
+	if record.Port < 1024 || record.Port > 65535 || len(record.Token) != 64 || record.PID < 1 {
 		return nil, errors.New("后台记录无效，请保留现有环境并检查私有配置。")
 	}
 	jar, _ := cookiejar.New(nil)
-	c := &controllerClient{profile: profile, record: record, origin: fmt.Sprintf("http://localhost:%d", record.Port), client: &http.Client{Timeout: controllerRequestTimeout, Jar: jar, Transport: &http.Transport{Proxy: nil}, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirect refused") }}}
+	transport := &http.Transport{Proxy: nil}
+	if dial != nil {
+		transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if network != "tcp" || addr != fmt.Sprintf("localhost:%d", record.Port) {
+				return nil, errors.New("Cage GPU 控制地址不匹配")
+			}
+			return dial(ctx, record.Port)
+		}
+	}
+	c := &controllerClient{profile: profile, record: record, origin: fmt.Sprintf("http://localhost:%d", record.Port), client: &http.Client{Timeout: controllerRequestTimeout, Jar: jar, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirect refused") }}}
 	return c, nil
 }
 

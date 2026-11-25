@@ -164,6 +164,7 @@ stub_app() { ` + appBody + `; }
 stub_python() { cat >/dev/null; }
 `
 			script := claudeDesktopSession
+			script = strings.ReplaceAll(script, "source /usr/local/lib/cage-desktop-graphics.sh", desktopGraphics)
 			script = strings.ReplaceAll(script, "/run/cage-desktop", runtimeDir)
 			script = strings.ReplaceAll(script, "/usr/local/bin/cage-display-governor", filepath.Join(dir, "missing-governor"))
 			script = strings.ReplaceAll(script, "/usr/local/bin/cage-desktop-files", "stub_desktop_files")

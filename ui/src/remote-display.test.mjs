@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
-import { displayGeometry, displaySizeSync, watchPixelRatio } from "./remote-display.mjs";
+import { displayFrameStats, displayGeometry, displaySizeSync, watchPixelRatio } from "./remote-display.mjs";
 
 test("normal size preserves logical pixels; zoom changes workspace, large displays retain aspect ratio", () => {
   assert.deepEqual(displayGeometry({ width: 1000, height: 700 }, { desktop: true }), { width: 2000, height: 1400 });
@@ -56,6 +56,47 @@ test("pixel ratio changes are reported until watching stops", () => {
   assert.equal(changes, 2);
   stop();
   assert.equal(queries[2].listeners.size, 0);
+});
+
+test("smooth desktop limits pixels and preserves window proportions and logical scaling", () => {
+  const view = { width: 2146, height: 1338 };
+  const density = { density: 1.5, pixelRatio: 1.5 };
+  const desktop = displayGeometry(view, { ...density, desktop: true });
+  const browser = displayGeometry(view, density);
+  assert.equal(browser.width, 2414);
+  assert.equal(browser.height, 1505);
+  assert.ok(desktop.width * desktop.height <= 2_300_000);
+  assert.ok(Math.abs(desktop.width / desktop.height - view.width / view.height) < 0.002);
+  assert.ok(Math.abs(desktop.scale - desktop.width / view.width) < 1 / 64);
+  for (const size of [{ width: 320, height: 9000 }, { width: 9000, height: 240 }]) {
+    const constrained = displayGeometry(size, { ...density, desktop: true });
+    assert.ok(constrained.width * constrained.height <= 2_300_000);
+  }
+});
+
+test("frame statistics count distinct display cycles and expire when idle", () => {
+  let now = 0, callback;
+  const stats = displayFrameStats({
+    performance: { now: () => now },
+    requestAnimationFrame(next) { assert.equal(callback, undefined); callback = next; return 0; },
+    cancelAnimationFrame(id) { assert.equal(id, 0); callback = undefined; },
+  });
+  const paint = (time) => {
+    const scheduled = callback;
+    callback = undefined;
+    scheduled(now = time);
+  };
+  stats.updated(1280, 720);
+  stats.updated(1600, 900);
+  paint(1000);
+  stats.updated(1600, 900);
+  paint(1018);
+  assert.deepEqual(stats.snapshot(), { fps: 2, p95: 18, width: 1600, height: 900 });
+  now = 6100;
+  assert.deepEqual(stats.snapshot(), { fps: 0, p95: null, width: 1600, height: 900 });
+  stats.updated(1600, 900);
+  stats.dispose();
+  assert.equal(callback, undefined);
 });
 
 test("a size with another density is a different request", async () => {

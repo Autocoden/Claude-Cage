@@ -15,6 +15,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/remotehost"
+	"github.com/sylvinus/agent-vm/internal/wslg"
 )
 
 type desktopLocal struct {
@@ -22,6 +23,7 @@ type desktopLocal struct {
 	adoptIdleStandalone         bool
 	mu                          sync.Mutex
 	ownedLaunch                 string
+	gpu                         *wslg.Workbench
 }
 
 func NewDesktopLocalController(configPath, fullExecutable string) DesktopLocalController {
@@ -29,6 +31,7 @@ func NewDesktopLocalController(configPath, fullExecutable string) DesktopLocalCo
 		config:              configPath,
 		profile:             filepath.Dir(configPath),
 		executable:          fullExecutable,
+		gpu:                 windowsGPUDefault(fullExecutable, filepath.Dir(configPath)),
 		adoptIdleStandalone: os.Getenv("CAGE_DESKTOP_OWNER_PID") != "",
 	}
 }
@@ -93,6 +96,9 @@ func (d *desktopLocal) offlineStatus(ctx context.Context, available bool) Deskto
 }
 
 func (d *desktopLocal) Status(ctx context.Context) (DesktopLocalStatus, error) {
+	if d.gpu != nil {
+		return d.gpuStatus(ctx)
+	}
 	available := d.available()
 	free, lockErr := controllerLockStatus(d.profile)
 	if free || lockErr != nil {
@@ -118,6 +124,9 @@ func (d *desktopLocal) Status(ctx context.Context) (DesktopLocalStatus, error) {
 }
 
 func (d *desktopLocal) Connect(ctx context.Context) (_ *remotehost.Session, returned error) {
+	if d.gpu != nil {
+		return d.connectGPU(ctx)
+	}
 	st, err := d.Status(ctx)
 	if err != nil {
 		return nil, err
@@ -353,6 +362,9 @@ func (d *desktopLocal) releaseIdleStandalone(ctx context.Context, expected Deskt
 // ReleaseUnused handles a prepared local view that the user never entered.
 // A previous controller, including an idle one, belongs to its original owner.
 func (d *desktopLocal) ReleaseUnused(ctx context.Context, session *remotehost.Session) error {
+	if d.gpu != nil {
+		return nil
+	}
 	if session == nil || session.Context == nil {
 		return nil
 	}
@@ -419,7 +431,11 @@ func (d *desktopLocal) localSession(life, bootstrap context.Context, c *controll
 	}
 	var m RemoteEntry
 	status, err = c.callContext(bootstrap, "GET", "/api/remote/manifest", nil, &m)
-	if err != nil || status != http.StatusOK || m.InstanceID != view.InstanceID || m.APIProtocol != remoteAPIProtocol || m.Origin != c.origin || m.Platform != runtime.GOOS {
+	platform := runtime.GOOS
+	if d.gpu != nil {
+		platform = "linux"
+	}
+	if err != nil || status != http.StatusOK || m.InstanceID != view.InstanceID || m.APIProtocol != remoteAPIProtocol || m.Origin != c.origin || m.Platform != platform {
 		return nil, errors.New("本机工作台版本或环境身份不符")
 	}
 	manifest := remotehost.PublicManifest{APIProtocol: m.APIProtocol, InstanceID: m.InstanceID, Version: m.Version, Platform: m.Platform, Runtime: m.Runtime, Capabilities: m.Capabilities}
@@ -427,10 +443,16 @@ func (d *desktopLocal) localSession(life, bootstrap context.Context, c *controll
 		Name:  cookieName + "_" + u.Port() + "-desktop",
 		Value: trustedViewProof(c.record.Token), Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode,
 	}})
+	if d.gpu != nil {
+		return remotehost.LocalSessionWithDial(life, c.origin, manifest, c.client.Jar, d.gpu.Dial)
+	}
 	return remotehost.LocalSession(life, c.origin, manifest, c.client.Jar)
 }
 
 func (d *desktopLocal) Release(ctx context.Context, expected DesktopLocalStatus, stop bool) error {
+	if d.gpu != nil {
+		return d.releaseGPU(ctx, expected, stop)
+	}
 	if !expected.Known || !expected.ServiceRunning || expected.ControllerID == "" {
 		return errors.New("请先确认本机控制服务身份")
 	}

@@ -151,7 +151,7 @@ func BrowserFileForConnection(configPath, connectionID, action, id, destination 
 		if err != nil || status != 200 {
 			return result, errors.New("下载文件不可用，请确认 Cage 已解锁且下载已完成")
 		}
-		result = SavedDownload{ID: id, Name: item.Name, Path: item.Path}
+		result = SavedDownload{ID: id, Name: item.Name, Path: nativeGPUPath(connection, item.Path)}
 		if connection.Mode == "remote" {
 			result.Path = ""
 			result.InstanceID = connection.InstanceID

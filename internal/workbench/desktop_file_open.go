@@ -144,6 +144,7 @@ func DesktopFileForConnection(configPath, connectionID, id string) (map[string]a
 	if request.Handled {
 		return map[string]any{"handled": true}, nil
 	}
+	request.Path = nativeGPUPath(connection, request.Path)
 	if connection.Mode == "remote" {
 		err = errors.New("此文件位于远程环境，请先在下载列表中保存到本机")
 	} else if request.ID != id || !filepath.IsAbs(request.Path) || (request.Action != "open" && request.Action != "reveal") {

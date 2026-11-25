@@ -34,7 +34,7 @@ func TestConfiguredGuestScripts(t *testing.T) {
 }
 
 func TestVirGLProvisioningAndCustomHomes(t *testing.T) {
-	p, err := guestprofile.New(guestprofile.Options{Username: "alex", BrowserUsername: "web", WorkHome: "/home/projects", BrowserHome: "/home/browsing", GPUBackend: "virgl", GraphicsBackend: "opengl"})
+	p, err := guestprofile.New(guestprofile.Options{Username: "alex", BrowserUsername: "web", WorkHome: "/home/projects", BrowserHome: "/home/browsing", GPUBackend: "virgl"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,10 @@ func TestVirGLProvisioningAndCustomHomes(t *testing.T) {
 		}
 	}
 	desktop := p.Linux(ClaudeDesktopProvisionScript())
-	if !strings.Contains(desktop, `Xtigervnc "$DISPLAY" -rendernode /dev/dri/renderD128`) || p.Linux(desktop) != desktop {
+	if !strings.Contains(desktop, "cage_desktop_virgl=1") ||
+		!strings.Contains(desktop, `Xtigervnc "$DISPLAY" "${cage_vnc_graphics[@]}"`) ||
+		!strings.Contains(desktop, `cage_vnc_graphics=(-rendernode "$cage_render_node")`) ||
+		!strings.Contains(desktop, `claude-desktop "${cage_electron_graphics[@]}"`) || p.Linux(desktop) != desktop {
 		t.Fatal("Desktop display does not retain the chosen render node")
 	}
 	cmd := exec.Command("bash", "-n")

@@ -84,7 +84,7 @@ func (d *desktopGateway) trustedLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "请返回当前本机工作台", 409)
 		return
 	}
-	c, err := openController(local.profile)
+	c, err := local.openForDesktop(r.Context())
 	if err != nil {
 		http.Error(w, "本机后台无法连接", 503)
 		return

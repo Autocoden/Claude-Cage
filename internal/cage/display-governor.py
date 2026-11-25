@@ -1,8 +1,8 @@
 #!/usr/bin/python3
 """Pace a Cage virtual display by what its viewer is doing.
 
-Chromium and Electron render in software here, and take their frame interval
-from the display's RandR refresh rate. Rendering, capture, encoding, transport
+Chromium and Electron take their frame interval from the display's RandR
+refresh rate. Rendering, capture, encoding, transport
 and host decoding therefore all scale with that one number. Input restores the
 full rate within a few frames; an unattended animation runs at a lower one.
 """
@@ -23,18 +23,21 @@ IDLE_AFTER = 180.0
 # only those. This prefix keeps the two sets of modes apart.
 PREFIX = 'fps'
 PROBE_KEYSYM = 0xffd5  # F24, injected by the input bridge to refresh a caret.
+VIEW_VISIBLE = '_CAGE_DESKTOP_VIEW_VISIBLE'
 
 
-def target_rate(idle):
-    if idle < ACTIVE_HOLD:
+def target_rate(idle, visible=False):
+    if visible or idle < ACTIVE_HOLD:
         return ACTIVE_RATE
     if idle < IDLE_AFTER:
         return PASSIVE_RATE
     return IDLE_RATE
 
 
-def next_change(idle):
+def next_change(idle, visible=False):
     """Seconds until the target rate changes without further input."""
+    if visible:
+        return None
     if idle < ACTIVE_HOLD:
         return ACTIVE_HOLD - idle
     if idle < IDLE_AFTER:
@@ -155,7 +158,8 @@ class Activity:
 
 
 class Governor:
-    def __init__(self, connection, output='VNC-0', activity=None):
+    def __init__(self, connection, output='VNC-0', activity=None, keep_visible=False):
+        from Xlib import X
         from Xlib.ext import randr, xinput
         self.conn = connection
         self.activity = activity or Activity()
@@ -166,13 +170,23 @@ class Governor:
         self.base = None
         self.probe_codes = None
         self.stopping = False
+        self.view_atom = connection.intern_atom(VIEW_VISIBLE) if keep_visible else None
+        self.visible = False
         # Requests without a reply report their errors here. A mode another
         # client still uses is simply left in place.
         connection.set_error_handler(lambda *_: None)
         self.root.xrandr_select_input(randr.RRScreenChangeNotifyMask)
         self.root.xinput_select_events([(xinput.AllMasterDevices,
                                          xinput.RawKeyPressMask | xinput.RawButtonPressMask | xinput.RawMotionMask)])
+        if self.view_atom is not None:
+            self.root.change_attributes(event_mask=X.PropertyChangeMask)
+            self.read_visibility()
         connection.sync()
+
+    def read_visibility(self):
+        from Xlib import Xatom
+        status = self.root.get_full_property(self.view_atom, Xatom.CARDINAL)
+        self.visible = status is not None and len(status.value) == 1 and status.value[0] == 1
 
     def state(self):
         resources = self.root.xrandr_get_screen_resources()
@@ -270,6 +284,9 @@ class Governor:
             event = self.conn.next_event()
             if event.type == X.MappingNotify:
                 self.probe_codes = None
+            elif event.type == X.PropertyNotify:
+                if event.atom == self.view_atom:
+                    self.read_visibility()
             elif event.type != ge.GenericEventCode:
                 changed = True
             elif event.evtype != self.xinput.RawKeyPress or not self.probe_key(raw_key(event.data)):
@@ -283,7 +300,7 @@ class Governor:
             acted = self.activity.acted() or acted
             if acted:
                 last_input = clock()
-            rate = target_rate(clock() - last_input)
+            rate = target_rate(clock() - last_input, self.visible)
             # Continuous input at the full rate needs no display request.
             if changed or rate != shown:
                 result = self.apply(rate)
@@ -297,7 +314,7 @@ class Governor:
                 continue
             if self.conn.pending_events():
                 continue
-            wait = next_change(clock() - last_input) if shown is not None else 5
+            wait = next_change(clock() - last_input, self.visible) if shown is not None else 5
             readers = [self.conn.fileno(), *self.activity.files()]
             if wakeup_fd is not None:
                 readers.append(wakeup_fd)
@@ -340,7 +357,8 @@ def main():
                 print('display governor: XI 2.1 unavailable; keeping the full rate', file=sys.stderr)
                 return 0
             governor = Governor(connection, os.environ.get('CAGE_DISPLAY_OUTPUT', 'VNC-0'),
-                                Activity(os.environ.get('CAGE_DISPLAY_ACTIVITY')))
+                                Activity(os.environ.get('CAGE_DISPLAY_ACTIVITY')),
+                                keep_visible=os.environ.get('CAGE_DISPLAY_KEEP_VISIBLE') == '1')
         except disconnect_errors:
             return 0
         # Never raise out of a python-xlib request: it can leave a reply lock held

@@ -5,8 +5,14 @@ import _ "embed"
 //go:embed claude-desktop-install.sh
 var claudeDesktopInstall string
 
+//go:embed claude-desktop-apt.sh
+var claudeDesktopAPT string
+
 //go:embed claude-desktop-session.sh
 var claudeDesktopSession string
+
+//go:embed desktop-graphics.sh
+var desktopGraphics string
 
 //go:embed claude-desktop-open.sh
 var claudeDesktopOpen string
@@ -45,13 +51,31 @@ sudo -H -u cage xdg-mime default workbench-web.desktop x-scheme-handler/http x-s
 }
 
 func ClaudeDesktopInstallScript() string {
-	return ToolInstallPrelude() + claudeDesktopInstall + "\n" + ClaudeDesktopProvisionScript()
+	return ToolInstallPrelude() + ClaudeDesktopAPTScript() + "\n" + claudeDesktopInstall + "\n" + ClaudeDesktopProvisionScript()
 }
 
-// DesktopFileSupportScript installs the session FileChooser portal helper and
-// syncs the shared host transfer workspace for both default and account Desktops.
+// ClaudeDesktopAPTScript provides the common pinned repository setup function.
+func ClaudeDesktopAPTScript() string { return claudeDesktopAPT }
+
+func desktopGraphicsScript() string {
+	return `
+(
+  set -e
+  cage_graphics_tmp=$(sudo mktemp /usr/local/lib/.cage-desktop-graphics.XXXXXX)
+  trap 'sudo rm -f -- "$cage_graphics_tmp"' EXIT
+  sudo tee "$cage_graphics_tmp" >/dev/null <<'CAGE_DESKTOP_GRAPHICS'
+` + desktopGraphics + `
+CAGE_DESKTOP_GRAPHICS
+  sudo chmod 0644 "$cage_graphics_tmp"
+  sudo mv -fT -- "$cage_graphics_tmp" /usr/local/lib/cage-desktop-graphics.sh
+)
+`
+}
+
+// DesktopFileSupportScript installs the session FileChooser portal helper,
+// syncs transfers, and refreshes the common Desktop session graphics config.
 func DesktopFileSupportScript() string {
-	return fileInputScript() + `
+	return fileInputScript() + desktopGraphicsScript() + `
 sudo install -d -m 0755 /etc/claude-cage
 sudo python3 - <<'CAGE_DESKTOP_DOWNLOAD_CONFIG'
 import json, os

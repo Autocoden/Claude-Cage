@@ -138,6 +138,7 @@ systemd-notify() { touch "$TEST_READY"; }
 claude-desktop() { ` + appBody + `; }
 `
 			script := strings.ReplaceAll(sessionScript, "/usr/bin/python3", "python3")
+			script = strings.ReplaceAll(script, "source /usr/local/lib/cage-desktop-graphics.sh", "cage_vnc_graphics=()\ncage_electron_graphics=()\ncage_check_desktop_graphics() { :; }")
 
 			stopUnlocker := make(chan struct{})
 			go func() {

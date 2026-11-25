@@ -29,6 +29,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/uilocale"
 	"github.com/sylvinus/agent-vm/internal/workbench"
+	"github.com/sylvinus/agent-vm/internal/wslg"
 	"io"
 	"os/signal"
 	"runtime/debug"
@@ -39,6 +40,7 @@ import (
 const help = `Claude Cage — local isolated Claude development
 
 cage desktop       Open the unified Cage workbench (desktop launcher)
+cage wslg          Install, inspect or open standalone Claude Desktop on Windows WSLg
 cage agent         Discover and use the versioned, JSON-only external Agent interface
 cage serve         Run its private localhost control service
 cage server-entry --json  Issue a private SSH remote connection entry
@@ -108,6 +110,30 @@ func run() int {
 	args := os.Args[1:]
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		fmt.Print(help)
+		return 0
+	}
+	if args[0] == "wslg" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		if err := wslg.Run(ctx, args[1:], os.Stdout, os.Stderr); err != nil {
+			return fail(err)
+		}
+		return 0
+	}
+	if args[0] == "wsl-gpu-control" || args[0] == "wsl-gpu-dial" {
+		if len(args) != 2 {
+			return fail(fmt.Errorf("无效的 Cage GPU 后台调用"))
+		}
+		ctx := context.Background()
+		var err error
+		if args[0] == "wsl-gpu-control" {
+			err = workbench.WSLGPUControl(ctx, args[1], os.Stdin, os.Stdout)
+		} else {
+			err = workbench.WSLGPUDial(ctx, args[1], os.Stdin, os.Stdout)
+		}
+		if err != nil {
+			return fail(err)
+		}
 		return 0
 	}
 	if text, ok := subcommandHelp(args); ok {

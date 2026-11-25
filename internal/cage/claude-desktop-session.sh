@@ -35,7 +35,8 @@ if [ ! -s "$password" ]; then
   od -An -N4 -tx1 /dev/urandom | tr -d ' \n' > "$password"
 fi
 tigervncpasswd -f < "$password" > "$XDG_RUNTIME_DIR/vnc-password"
-Xtigervnc "$DISPLAY" -geometry 1600x1000 -depth 24 -rfbport -1 -rfbunixpath "$XDG_RUNTIME_DIR/vnc.sock" -rfbunixmode 0600 -nolisten tcp -auth "$XAUTHORITY" -SecurityTypes VncAuth -PasswordFile "$XDG_RUNTIME_DIR/vnc-password" -AlwaysShared &
+source /usr/local/lib/cage-desktop-graphics.sh
+Xtigervnc "$DISPLAY" "${cage_vnc_graphics[@]}" -geometry 1600x1000 -depth 24 -rfbport -1 -rfbunixpath "$XDG_RUNTIME_DIR/vnc.sock" -rfbunixmode 0600 -nolisten tcp -auth "$XAUTHORITY" -SecurityTypes VncAuth -PasswordFile "$XDG_RUNTIME_DIR/vnc-password" -AlwaysShared &
 display_pid=$!
 trap 'kill "$display_pid" 2>/dev/null || true' EXIT
 for _ in $(seq 1 100); do
@@ -44,11 +45,8 @@ for _ in $(seq 1 100); do
   sleep .1
 done
 xdpyinfo -display "$DISPLAY" >/dev/null
+cage_check_desktop_graphics
 openbox --config-file /etc/claude-cage/desktop-openbox.xml &
-# Lower the refresh rate of unattended animation. Optional on older guests.
-if [ -x /usr/local/bin/cage-display-governor ]; then
-  /usr/local/bin/cage-display-governor &
-fi
 mkfifo -m 0600 "$XDG_RUNTIME_DIR/unlock"
 gnome-keyring-daemon --unlock --components=secrets < "$XDG_RUNTIME_DIR/unlock" >/dev/null
 rm "$XDG_RUNTIME_DIR/unlock"
@@ -65,8 +63,14 @@ keyring_unlocked || { echo '无法解锁已有密钥环，登录数据未修改�
 touch "$XDG_RUNTIME_DIR/keyring-ready"
 # Record the running application's density for clients that reconnect later.
 display_scale=2
+keep_visible=0
 if [[ -r /etc/claude-cage/display-scale && $(< /etc/claude-cage/display-scale) == 1.5 ]]; then
   display_scale=1.5
+  keep_visible=1
+fi
+# Smooth mode keeps the full rate while the workbench shows this display.
+if [ -x /usr/local/bin/cage-display-governor ]; then
+  CAGE_DISPLAY_KEEP_VISIBLE="$keep_visible" /usr/local/bin/cage-display-governor &
 fi
 printf '%s\n' "$display_scale" > "$XDG_RUNTIME_DIR/display-scale"
 printf '%s\n' "$display_scale" > "$XDG_RUNTIME_DIR/base-display-scale"
@@ -132,7 +136,7 @@ lang_args=()
 if [[ "${CAGE_LANGUAGE:-}" =~ ^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$ ]]; then
   lang_args=("--lang=${CAGE_LANGUAGE}")
 fi
-DESKTOP_LOG_LEVEL=debug CLAUDE_ENABLE_LOGGING=1 DEBUG='*current-account*' /usr/local/bin/cage-input-session /usr/bin/python3 -I /usr/local/bin/client_runtime.py claude-desktop "${scale_args[@]}" ${lang_args[@]+"${lang_args[@]}"} --password-store=gnome-libsecret --xdg-portal-required-version=3 > >(/usr/bin/python3 -I /usr/local/lib/desktop-identity.py "$XDG_RUNTIME_DIR/account.json" "${history_args[@]}") &
+DESKTOP_LOG_LEVEL=debug CLAUDE_ENABLE_LOGGING=1 DEBUG='*current-account*' /usr/local/bin/cage-input-session /usr/bin/python3 -I /usr/local/bin/client_runtime.py claude-desktop "${cage_electron_graphics[@]}" "${scale_args[@]}" ${lang_args[@]+"${lang_args[@]}"} --password-store=gnome-libsecret --xdg-portal-required-version=3 > >(/usr/bin/python3 -I /usr/local/lib/desktop-identity.py "$XDG_RUNTIME_DIR/account.json" "${history_args[@]}") &
 app_pid=$!
 printf '%s\n' "$app_pid" > "$XDG_RUNTIME_DIR/app-pid"
 # The service becomes ready only after the application has opened a window.

@@ -110,6 +110,7 @@ func (s *Server) environmentStorage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "仅本机虚拟机支持调整存储位置", http.StatusConflict)
 		return
 	}
+	managedGPU := isGPUWorkbenchProfile(s.profile)
 	if r.Method == http.MethodGet {
 		if recovery := s.storageRecoveryStatus(); recovery.Required {
 			jsonReply(w, map[string]any{"recovery": recovery})
@@ -133,7 +134,7 @@ func (s *Server) environmentStorage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		suggested := ""
-		if !location.Custom && !location.HasEnvironment {
+		if !managedGPU && !location.Custom && !location.HasEnvironment {
 			initialization, err := s.initializationState()
 			if err != nil {
 				requestError(w, err)
@@ -146,7 +147,12 @@ func (s *Server) environmentStorage(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, struct {
 			cage.StorageLocation
 			SuggestedDirectory string `json:"suggested_directory,omitempty"`
-		}{location, suggested})
+			ManagedGPU         bool   `json:"managed_gpu,omitempty"`
+		}{location, suggested, managedGPU})
+		return
+	}
+	if managedGPU {
+		http.Error(w, "Cage GPU 虚拟磁盘保存在 Cage-GPU 的 WSL2 发行版中", http.StatusConflict)
 		return
 	}
 

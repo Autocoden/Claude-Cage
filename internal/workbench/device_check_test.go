@@ -69,6 +69,17 @@ func TestGraphicsEvidenceDistinguishesFallback(t *testing.T) {
 	}
 }
 
+func TestDesktopVirGLEvidence(t *testing.T) {
+	for _, renderer := range []string{"", "llvmpipe", "virgl (llvmpipe)", "virgl (Mesa AMD Radeon)\nextra"} {
+		if got := desktopVirGLEvidence(renderer); got.State != "unknown" {
+			t.Fatalf("invalid Desktop renderer was accepted: %q: %+v", renderer, got)
+		}
+	}
+	if got := desktopVirGLEvidence("virgl (Mesa AMD Radeon)"); got.State != "passed" {
+		t.Fatalf("VirGL renderer was not accepted: %+v", got)
+	}
+}
+
 func TestPermissionAndMalformedEvidenceNeverPass(t *testing.T) {
 	v := sampleDevice()
 	items, _ := evaluateDevice(nil, v)

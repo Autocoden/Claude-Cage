@@ -949,11 +949,15 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 		}
 	}
 	// Graphics
-	if *y.Video.Display == "egl-headless" && (runtime.GOOS != "linux" || *y.OS != limatype.LINUX) {
-		return "", nil, errors.New("egl-headless VirGL requires a Linux host and Linux guest")
+	virGL := IsVirGLDisplay(*y.Video.Display)
+	if virGL && (runtime.GOOS != "linux" || *y.OS != limatype.LINUX) {
+		return "", nil, errors.New("VirGL requires a Linux QEMU host and guest")
 	}
 	if *y.Video.Display != "" {
 		display := *y.Video.Display
+		if display == WSLgVirGLDisplay {
+			display = "sdl,gl=on"
+		}
 		if display == "vnc" {
 			display += "=" + *y.Video.VNC.Display
 			display += ",password=on"
@@ -964,7 +968,7 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 	}
 
 	if *y.Video.Display != "none" {
-		args = append(args, "-device", graphicsDevice(string(*y.Arch), *y.OS == limatype.WINDOWS, *y.Video.Display == "egl-headless"))
+		args = append(args, "-device", graphicsDevice(string(*y.Arch), *y.OS == limatype.WINDOWS, virGL))
 		args = append(args, "-device", "virtio-keyboard-pci")
 		args = append(args, "-device", "virtio-"+input+"-pci")
 	} else {

@@ -14,6 +14,19 @@ import { useWindowVisibility } from "./window-visibility";
 import "./claude-desktop.css";
 import { useTranslation } from "./interface-language.mjs";
 
+export function DesktopDisplayStats({ remoteRef }) {
+  const [stats, setStats] = useState(null);
+  useEffect(() => {
+    const timer = setInterval(() => setStats(remoteRef.current?.displayStats?.() ?? null), 1000);
+    return () => clearInterval(timer);
+  }, [remoteRef]);
+  if (!stats) return null;
+  return <span className="desktop-display-stats" data-desktop-fps={stats.fps} data-frame-p95-ms={stats.p95}
+    title={`${stats.width} × ${stats.height} · P95 ${stats.p95 ?? "–"} ms`}>
+    {stats.fps} FPS
+  </span>;
+}
+
 export function ClaudeDesktop({
   uploads = [],
   status,

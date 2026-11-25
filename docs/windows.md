@@ -1,32 +1,35 @@
 # Windows 安装、更新与发布
 
-Cage 的 Windows 版本面向 Windows 10 22H2（内部版本 19045）和 Windows 11 的 x64 电脑，家庭版同样可用。安装后从开始菜单打开 Cage，导入自己的代理，再进入工作台。环境是一台 Debian 13 虚拟机，见[Debian 环境](guide/guest-systems.md)。
+Cage 的 Windows 版本面向 Windows 10 22H2（内部版本 19045）和 Windows 11 的 x64 电脑，家庭版同样可用。全新安装默认启用 WSL2 / VirGL GPU 后端。安装后从开始菜单打开 Cage，导入自己的代理，再启动 Debian 13 虚拟机。Claude Desktop 在这台虚拟机内运行。见 [Debian 环境](guide/guest-systems.md)。
 
 ## 安装前准备
 
 | 项目 | 要求 |
 |---|---|
 | 系统 | x64 Windows 10 22H2 或 Windows 11；不包含 Windows ARM64 与 32 位系统 |
-| 虚拟化 | BIOS/UEFI 已启用处理器虚拟化，Windows 已启用“Windows 虚拟机监控程序平台” |
+| GPU 模式 | 处理器虚拟化已开启，Windows 已安装支持 WSLg 的新版 WSL2、嵌套 KVM 和可用于 WSL 的 GPU 驱动 |
+| CPU 兼容模式 | BIOS/UEFI 已启用处理器虚拟化，Windows 已启用“Windows 虚拟机监控程序平台” |
 | 存储 | 使用本地磁盘，保留安装包、Linux 镜像、虚拟磁盘和更新备份所需空间；初始虚拟磁盘上限为 24 GiB |
 | 代理 | 自己的 Clash/Mihomo YAML 来源或 HTTP/SOCKS5 节点；Cage 不提供代理服务 |
 
-在“启用或关闭 Windows 功能”中启用“Windows 虚拟机监控程序平台”，按系统要求重启。也可在管理员终端执行：
+GPU 后端在首次打开时从 WSL 官方源安装专用 `Cage-GPU` Debian 发行版，并安装嵌套 QEMU 需要的软件。Windows 还没有新版 WSL2 时，先按 [Microsoft WSL 安装说明](https://learn.microsoft.com/windows/wsl/install)在管理员终端运行 `wsl --install --no-distribution`，按提示重启。Cage 检查 `/dev/kvm`、`/dev/dxg` 和实际 D3D12 硬件渲染。GPU 环境数据默认保存在 `%LOCALAPPDATA%\Cage-GPU\Distro` 的 WSL 虚拟磁盘内。
+
+使用 CPU 兼容模式时，在“启用或关闭 Windows 功能”中启用“Windows 虚拟机监控程序平台”，按系统要求重启。也可在管理员终端执行：
 
 ```powershell
 DISM /Online /Enable-Feature /FeatureName:HypervisorPlatform /All
 ```
 
-这个系统功能需要一次管理员授权；Cage 日常运行和应用安装使用普通用户权限。企业电脑若禁止虚拟化，应由设备管理员启用。环境使用独立的 QEMU 虚拟机，不依赖 Hyper-V 管理工具、WSL 或 Docker。
+启用 Windows 功能需要一次管理员授权。Cage 日常运行和应用安装使用普通用户权限。企业电脑若禁止虚拟化，应由设备管理员启用。CPU 兼容模式使用随附的 Windows QEMU。
 
 ## 安装并开始工作
 
 1. 在[项目主页](https://claude-cage.com/#download)点击“下载应用”并选择 Windows，核对对应发行条目的 `SHA256SUMS`。签名安装包名为 `Cage-<版本>-windows-amd64-setup.exe`；单独标明未签名的开发预览包名为 `Cage-<版本>-windows-amd64-setup-unsigned.exe`。未签名包可能触发未知发布者提示，需手动安装和更新。
 2. 运行安装程序，选择安装位置。首次安装时，默认选择本地 D 盘的 `D:\Cage`；没有本地 D 盘时使用当前用户的 `%LOCALAPPDATA%\Programs\Cage`。已有安装沿用原目录，也可以手动选择其他位置。安装器随附 .NET 桌面运行组件、WebView2 安装程序、QEMU、OpenSSH 客户端和代理核心，无需另装 Go、Node.js 或 Clash。
-3. 在“快捷方式”页选择“添加桌面快捷方式”和“添加到开始菜单”。首次安装默认勾选两项，覆盖安装沿用上次选择，旧安装按已有快捷方式恢复选择。卸载会清理 Cage 创建的快捷方式。
-4. 从选中的快捷方式启动 Cage。如果 C 盘空间有限，在初始化界面的“存储目录”中选择其他磁盘的专用空文件夹，再导入代理并启动环境；已有环境也可以从设置迁移。见[选盘与迁移步骤](getting-started.md#选择环境存储位置)。
+3. 在“快捷方式”页选择桌面和开始菜单的快捷方式。全新安装默认勾选 `GPU (WSL2 / VirGL)`。需要 CPU 兼容模式时取消勾选，静默安装时可传入 `/GPU=0`。覆盖安装会保留安装选择和已有环境的虚拟化后端。
+4. 从正常的 Cage 快捷方式启动应用。首次启动 GPU 版会准备 WSL 后端，之后可在工作台导入代理并启动环境。CPU 模式可在初始化的“存储目录”中选择其他本地磁盘。见[选盘与迁移步骤](getting-started.md#选择环境存储位置)。
 
-安装器不设置系统代理，不安装 SSH 服务，不把随附工具加入系统 PATH。WebView2 是 Microsoft 提供的系统浏览器运行时，其安装与维护由 Microsoft 安装程序负责。
+安装器不设置系统代理，不安装 SSH 服务，不把随附工具加入系统 PATH。GPU 后端由工作台通过 WSL 进程管道连接。更新和卸载会保留 `Cage-GPU` WSL 环境及虚拟磁盘。WebView2 是 Microsoft 提供的系统浏览器运行时，其安装与维护由 Microsoft 安装程序负责。
 
 安装器逐文件解压到安装位置所在磁盘的暂存目录，成功后替换应用，避免在系统临时目录生成整包解压副本。Windows 临时目录仍可能保存少量安装器辅助文件；缺少 WebView2 时，Microsoft 安装程序会管理其共享运行组件的位置。
 
@@ -41,6 +44,24 @@ Windows 快捷键以 `Ctrl` 为主：`Ctrl+O` 打开项目、`Ctrl+T` 新建网�
 从开始菜单打开 Cage 时，完整版和轻量客户端的后台服务都会静默启动。关闭工作台窗口会保留环境与后台任务，可从托盘图标重新打开。要退出桌面程序，在托盘菜单选择“退出 Cage”。本机环境仍在运行时，可以选择保留任务或停止环境；停止环境会结束其中的终端。
 
 浏览器上传通过本机文件选择窗口选取文件；下载完成可用 Windows“另存为”选择位置。侧栏“下载”提供打开文件、在资源管理器中显示与再次另存为，取消保存窗口时保留默认 Downloads 中的文件。操作与限制见[浏览器上传与下载](getting-started.md#浏览器上传与下载)。
+
+## 独立的 WSLg Claude Desktop
+
+`cage wslg` 可以在已安装 WSL2 和 WSLg 的 Windows 电脑上单独运行官方 Linux 版 Claude Desktop。程序通过 WSLg 在 Windows 显示独立窗口，启动时核验 D3D12 OpenGL 渲染器。安装使用名为 `Cage-WSLg` 的专用 Debian 发行版和独立 Linux 账户，软件包来自 Anthropic 的签名 apt 源。
+
+在 PowerShell 运行下面的命令。安装目录不同的话，请替换 Cage 后台程序的路径。
+
+```powershell
+& 'D:\Cage\resources\cage.exe' wslg install
+& 'D:\Cage\resources\cage.exe' wslg status
+& 'D:\Cage\resources\cage.exe' wslg open
+```
+
+`status` 显示实测的 OpenGL 渲染器和 Claude Desktop 版本。更新前退出 Claude Desktop，再运行 `install`。
+
+专用发行版关闭 Windows 盘自动挂载和 Windows 程序互操作，限制 Claude Code 和扩展直接访问宿主文件或调用 Windows 程序。这两项设置独立于 WSLg 的 GPU 加速。窗口使用 WSL 的联网配置和 WSLg 剪贴板，独立保存 Claude 登录。Cage 工作台内的 QEMU 环境与代理策略仍可通过原入口使用。
+
+发行版默认保存在当前用户的 `%LOCALAPPDATA%\Cage-WSLg\Distro`。首次安装时可用 `wslg install --storage 'D:\Cage-WSLg'` 把发行版放到指定磁盘。
 
 ## 更新与卸载
 

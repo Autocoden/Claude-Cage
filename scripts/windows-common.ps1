@@ -247,6 +247,35 @@ function Publish-WindowsCacheFile {
     catch [IO.IOException] { if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw } }
 }
 
+function Add-WindowsGpuBackend {
+    param([string]$Resources, [string]$Go, [string]$LdFlags, [string]$DependencyCache)
+    $gpuRoot = Join-Path $Resources 'gpu'
+    New-Item -ItemType Directory -Path $gpuRoot -Force | Out-Null
+    $savedOS, $savedArch, $savedCGO = $env:GOOS, $env:GOARCH, $env:CGO_ENABLED
+    try {
+        $env:GOOS = 'linux'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
+        Invoke-BuildTool $Go @('build', '-trimpath', '-ldflags', $LdFlags, '-o', (Join-Path $gpuRoot 'cage'), './cmd/cage')
+    } finally {
+        $env:GOOS = $savedOS; $env:GOARCH = $savedArch; $env:CGO_ENABLED = $savedCGO
+    }
+    $packaging = Join-Path (Split-Path $PSScriptRoot -Parent) 'packaging'
+    $linux = Get-Content -LiteralPath (Join-Path $packaging 'linux/dependencies.json') -Raw | ConvertFrom-Json
+    $windows = Get-Content -LiteralPath (Join-Path $packaging 'windows/dependencies.json') -Raw | ConvertFrom-Json
+    if ($linux.mihomo.version -ne $windows.mihomo.version -or $linux.mihomoSource.sha256 -ne $windows.mihomoSource.hash) {
+        throw 'Windows and WSL GPU proxy cores must use the same corresponding source archive.'
+    }
+    $asset = @{ url = $linux.mihomo.url; file = $linux.mihomo.file; algorithm = 'SHA256'; hash = $linux.mihomo.sha256 }
+    $archive = Get-VerifiedDependency $asset $DependencyCache
+    $inputStream = [IO.File]::OpenRead($archive)
+    try {
+        $gzip = [IO.Compression.GZipStream]::new($inputStream, [IO.Compression.CompressionMode]::Decompress)
+        try {
+            $outputStream = [IO.File]::Create((Join-Path $gpuRoot 'mihomo'))
+            try { $gzip.CopyTo($outputStream) } finally { $outputStream.Dispose() }
+        } finally { $gzip.Dispose() }
+    } finally { $inputStream.Dispose() }
+}
+
 function Get-VerifiedDependency {
     param($Dependency, [string]$Cache)
     if ($Dependency.url -notlike 'https://*') { throw 'Build dependencies must use HTTPS.' }

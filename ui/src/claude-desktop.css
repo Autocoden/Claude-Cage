@@ -28,6 +28,10 @@
   color: var(--muted);
   font-size: 12px;
 }
+.desktop-display-stats {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .desktop-screen {
   position: relative;
   flex: 1;

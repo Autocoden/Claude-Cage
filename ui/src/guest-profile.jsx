@@ -46,10 +46,11 @@ export function GuestProfileOptions({ value, onChange, disabled, system }) {
     return () => { live = false; };
   }, [onChange]);
   const native = system === "macos" || system === "windows-11";
-  const options = guestOptionsForSystem(saved || value || {}, system);
+  const defaults = capabilities?.gpu_default ? { gpu_backend: capabilities.gpu_default } : {};
+  const options = guestOptionsForSystem(saved || { ...defaults, ...value }, system);
   const locked = disabled || !editable || generating;
   const set = (key, next) => {
-    const updated = { ...(value || {}), [key]: next };
+    const updated = { ...defaults, ...value, [key]: next };
     if (key === "webgl" && next === "disabled") updated.graphics_backend = "auto";
     if (key === "gpu_backend" && next === "virgl" && updated.graphics_backend === "vulkan") updated.graphics_backend = "opengl";
     onChange(updated);

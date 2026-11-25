@@ -501,6 +501,18 @@ func (l *LimaQemuDriver) Start(ctx context.Context) (chan error, error) {
 	qCmd.Dir = workingDir
 	qCmd.ExtraFiles = append(qCmd.ExtraFiles, applier.files...)
 	qCmd.SysProcAttr = executil.BackgroundSysProcAttr
+	stopDisplay := func() {}
+	if *qCfg.LimaYAML.Video.Display == WSLgVirGLDisplay {
+		qCmd.Env, stopDisplay, err = startWSLgVirGL(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			if l.qCmd == nil {
+				stopDisplay()
+			}
+		}()
+	}
 	qStdout, err := qCmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -596,6 +608,7 @@ func (l *LimaQemuDriver) Start(ctx context.Context) (chan error, error) {
 	}, func() {
 		close(l.qDone)
 		cancel()
+		stopDisplay()
 		if l.usernetStop != nil {
 			l.usernetStop()
 		}

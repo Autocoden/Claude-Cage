@@ -26,6 +26,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/guestprofile"
 
 	"github.com/lima-vm/lima/v2/pkg/driver/external/server"
+	"github.com/lima-vm/lima/v2/pkg/driver/qemu"
 	"github.com/lima-vm/lima/v2/pkg/driverutil"
 	"github.com/lima-vm/lima/v2/pkg/guestidentity"
 	"github.com/lima-vm/lima/v2/pkg/instance"
@@ -371,20 +372,26 @@ func (l *Lima) Create(ctx context.Context, name, template string, s Settings, lo
 				return err
 			}
 			profile := cfg.GuestProfile
-			if profile != nil && profile.GPUBackend == "virgl" {
-				if runtime.GOOS != "linux" || tmpl.Config.OS != nil && *tmpl.Config.OS != limatype.LINUX {
-					return errors.New("VirGL requires a Linux host and Linux QEMU guest")
+			virGL := profile != nil && profile.GPUBackend == "virgl"
+			if virGL {
+				if tmpl.Config.OS != nil && *tmpl.Config.OS != limatype.LINUX {
+					return errors.New("VirGL requires a Linux QEMU guest")
 				}
-				if err := CheckVirGLHost(); err != nil {
+				display, err := virGLHostDisplay()
+				if err != nil {
 					return err
 				}
-				e = append(e, `.vmType = "qemu"`, `.video.display = "egl-headless"`)
+				e = append(e, `.vmType = "qemu"`, `.video.display = `+strconv.Quote(display))
 			}
 			if profile != nil {
 				identity.Hostname = profile.Hostname
 			}
 			if template == "template:debian-13" {
-				images, err := cageDebianImages(tmpl.Config.Images)
+				variant := "genericcloud"
+				if virGL {
+					variant = "generic"
+				}
+				images, err := cageDebianImages(tmpl.Config.Images, variant)
 				if err != nil {
 					return err
 				}
@@ -412,12 +419,12 @@ func (l *Lima) Create(ctx context.Context, name, template string, s Settings, lo
 
 // All three locations must supply the exact release pinned by the embedded
 // template. In particular, never accept an unpinned daily image on fallback.
-func cageDebianImages(images []limatype.Image) ([]byte, error) {
+func cageDebianImages(images []limatype.Image, variant string) ([]byte, error) {
 	upstream := debianImageMirrors[0].base
 	var candidates []limatype.Image
 	for _, img := range images {
 		suffix, ok := strings.CutPrefix(img.Location, upstream)
-		if !ok || img.Variant != "genericcloud" || img.Digest.Validate() != nil || img.Digest.Algorithm() != "sha512" {
+		if !ok || img.Variant != variant || img.Digest.Validate() != nil || img.Digest.Algorithm() != "sha512" {
 			continue
 		}
 		for _, mirror := range debianImageMirrors {
@@ -427,7 +434,7 @@ func cageDebianImages(images []limatype.Image) ([]byte, error) {
 		}
 	}
 	if len(candidates) == 0 {
-		return nil, errors.New("embedded Debian template contains no pinned cloud image")
+		return nil, fmt.Errorf("embedded Debian template contains no pinned %s image", variant)
 	}
 	return json.Marshal(candidates)
 }
@@ -727,6 +734,15 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 	}
 	if inst.Config == nil {
 		return errors.Join(inst.Errors...)
+	}
+	if inst.Config.Video.Display != nil && qemu.IsVirGLDisplay(*inst.Config.Video.Display) {
+		display, err := virGLHostDisplay()
+		if err != nil {
+			return err
+		}
+		if display != *inst.Config.Video.Display {
+			return errors.New("VirGL 显示后端与当前宿主不匹配")
+		}
 	}
 	// Here, so that VMs made before it get it too; nothing is written when
 	// it is there already.

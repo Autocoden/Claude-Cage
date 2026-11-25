@@ -5,24 +5,25 @@ import { startDisplay } from "./rfb-wire-fixture.mjs";
 
 const display = await startDisplay(process.env.CAGE_UI_URL || "http://127.0.0.1:5198", { frameInterval: 1000 });
 const { browser, page, state, errors } = await createWorkbench({
-  mockWebSockets: false, url: display.url, viewport: { width: 1100, height: 800 },
+  mockWebSockets: false, url: display.url, viewport: { width: 1100, height: 800 }, deviceScaleFactor: 2,
 });
 page.setDefaultTimeout(10000);
 const output = process.env.CAGE_DISPLAY_REPORT || "/tmp/cage-display-resolution";
 const requests = [], actions = [];
 let failResize = false;
 let runningDensity; // Existing guests/servers omit the density field.
+let dynamicDensity = false;
 state.settings.balanced_display = false;
 const desktop = { installed: true, running: true, managed: true, version: "fixture" };
 await page.route("**/api/claude-desktop**", async (route) => {
   const path = new URL(route.request().url()).pathname;
-  if (path.endsWith("/vnc-credentials")) return route.fulfill({ json: { password: "fixture", display_scale: runningDensity } });
+  if (path.endsWith("/vnc-credentials")) return route.fulfill({ json: { password: "fixture", display_scale: runningDensity, dynamic_scale: dynamicDensity } });
   if (path.endsWith("/resize")) {
     const size = route.request().postDataJSON();
     requests.push(size);
     if (failResize) return route.fulfill({ status: 502, body: "fixture: guest busy" });
     display.resize(size);
-    return route.fulfill({ json: { ok: true } });
+    return route.fulfill({ json: { ok: true, scale: size.scale } });
   }
   if (route.request().method() === "GET") return route.fulfill({ json: desktop });
   actions.push(path);
@@ -43,6 +44,8 @@ try {
   await page.reload();
   await page.getByRole("button", { name: "Claude Desktop", exact: true }).click();
   await matched();
+  await page.locator("[data-desktop-fps][data-frame-p95-ms]").waitFor();
+  await page.waitForFunction(() => Number(document.querySelector("[data-desktop-fps]")?.dataset.desktopFps) > 0);
   assert.equal(await page.locator(".claude-desktop-toolbar").count(), 0, "Desktop workspace must not render a top toolbar");
   const view = await page.locator(".claude-desktop-view").boundingBox();
   const screen = await page.locator(".desktop-screen").boundingBox();
@@ -75,8 +78,23 @@ try {
   assert.deepEqual(errors, []);
   await fs.mkdir(output, { recursive: true });
   await page.screenshot({ path: `${output}/small-window.png` });
+  dynamicDensity = true;
+  await page.setViewportSize({ width: 2300, height: 1450 });
+  const previousRequests = requests.length;
+  await page.reload();
+  await page.getByRole("button", { name: "Claude Desktop", exact: true }).click();
+  await page.waitForFunction(() => {
+    const box = document.querySelector(".claude-desktop-view .remote-canvas");
+    const canvas = box?.querySelector("canvas");
+    if (!canvas) return false;
+    const { width, height } = box.getBoundingClientRect();
+    return canvas.width * canvas.height <= 2_300_000 && canvas.width * canvas.height > 2_290_000 &&
+      Math.abs(canvas.width / canvas.height - width / height) < 0.002;
+  });
+  assert.ok(requests.length > previousRequests && requests.at(-1).scale < 1.5);
+  assert.deepEqual(errors, []);
   await fs.writeFile(`${output}/result.json`, JSON.stringify({ requests, rfb: display.stats, actions, errors }, null, 2));
-  console.log("PASS: real RFB framebuffer follows viewport and sidebar without top toolbar; failure recovery, small window, no application restart");
+  console.log("PASS: real RFB framebuffer follows the viewport; frame counter, resize recovery and smooth-mode pixel cap verified");
 } catch (error) {
   console.error(JSON.stringify({ requests, rfb: display.stats, errors, body: await page.locator("body").innerText(), canvas: await page.locator(".remote-canvas").evaluateAll((boxes) => boxes.map((box) => {
     const canvas = box.querySelector("canvas");
