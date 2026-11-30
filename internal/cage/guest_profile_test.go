@@ -33,6 +33,29 @@ func TestConfiguredGuestScripts(t *testing.T) {
 	}
 }
 
+func TestGuestRegionScriptUsesConfiguredBrowserAccount(t *testing.T) {
+	profile, err := guestprofile.New(guestprofile.Options{Username: "alex", BrowserUsername: "web", BrowserHome: "/home/browsing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := DefaultConfig()
+	cfg.GuestProfile = profile
+	script := cfg.GuestRegionScript()
+	for _, want := range []string{
+		"sudo -u web env CAGE_LANGUAGE=",
+		"sudo systemctl stop cage-browser.service",
+		"sudo systemctl start cage-browser.service",
+		`Path.home() / "profile/Default/Preferences"`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("region script misses %q", want)
+		}
+	}
+	if strings.Contains(script, "sudo -u cage-browser ") {
+		t.Error("region script still uses the default browser account")
+	}
+}
+
 func TestVirGLProvisioningAndCustomHomes(t *testing.T) {
 	p, err := guestprofile.New(guestprofile.Options{Username: "alex", BrowserUsername: "web", WorkHome: "/home/projects", BrowserHome: "/home/browsing", GPUBackend: "virgl", GraphicsBackend: "opengl"})
 	if err != nil {

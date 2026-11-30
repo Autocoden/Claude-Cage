@@ -69,7 +69,7 @@ func (s *Server) observeProxyInterface(ctx context.Context) proxyInterfaceObserv
 	container := containerenv.Configured(s.profile)
 	if !container && !s.vmRunning() {
 		cfg, err := loadConfig(s.configPath)
-		if err != nil {
+		if err != nil || cfg.GuestVPN != nil {
 			return proxyInterfaceObservation{}
 		}
 		configPath := filepath.Join(managedproxy.Dir(s.profile), "config.yaml")
@@ -112,7 +112,7 @@ func (s *Server) observeProxyInterface(ctx context.Context) proxyInterfaceObserv
 		return observed
 	}
 	cfg, err := loadConfig(s.configPath)
-	if err != nil {
+	if err != nil || cfg.GuestVPN != nil {
 		return proxyInterfaceObservation{}
 	}
 	observed := proxyInterfaceObservation{configuration: cfg.Fingerprint(), jobID: job.ID}

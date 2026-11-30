@@ -32,6 +32,31 @@ func TestAutomaticRegionSettingsPreserveManualOverrides(t *testing.T) {
 	}
 }
 
+func TestGuestVPNRegionFollowsOnlyTheVerifiedExit(t *testing.T) {
+	cfg := cage.DefaultConfig()
+	cfg.Timezone = "America/Los_Angeles"
+	loc := Location{IP: "8.8.8.8", CountryCode: "SG", Timezone: "Asia/Singapore"}
+	server := &Server{preferences: Preferences{AutoTimezone: true, AutoLanguage: true}, locations: map[string]Location{loc.IP: loc}}
+	if server.guestVPNRegionNeedsSync(cfg, loc.IP) {
+		t.Fatal("managed proxy unexpectedly requests VPN region synchronization")
+	}
+	cfg.GuestVPN = &cage.GuestVPNConfig{}
+	if !server.guestVPNRegionNeedsSync(cfg, loc.IP) || server.guestVPNRegionNeedsSync(cfg, "1.1.1.1") {
+		t.Fatal("region observations must be tied to the measured VPN exit")
+	}
+	matched := autoRegionSettings(cfg, server.preferences, loc)
+	if matched.Timezone != "Asia/Singapore" || matched.Locale != "en_SG.UTF-8" || matched.BrowserLanguage != "en-SG" {
+		t.Fatalf("Singapore region: %q %q %q", matched.Timezone, matched.Locale, matched.BrowserLanguage)
+	}
+	if server.guestVPNRegionNeedsSync(matched, loc.IP) {
+		t.Fatal("applied VPN region triggers another sync")
+	}
+	server.preferences = Preferences{}
+	if server.guestVPNRegionNeedsSync(cfg, loc.IP) {
+		t.Fatal("manual region cannot be overridden by VPN monitoring")
+	}
+}
+
 // The node timezone reaches login shells through the namespace's environment
 // file, set up as root before privileges drop, and never as a CAGE_ variable.
 func TestAccountTimezoneEnvironmentRunsBeforePrivilegeDrop(t *testing.T) {

@@ -70,6 +70,22 @@ export function reconcileAccountDesktopPanes(oldPanes, catalog, viewingDefault =
   return updated;
 }
 
+export function restoreAccountDesktopPanes({ paneIDs, focusedID }, catalog) {
+  const running = new Map(catalog.instances.filter((item) => item.running).map((item) => [item.id, item]));
+  const resolve = (id) => catalog.redirects?.[id] || id;
+  const resolved = new Set(paneIDs.map(resolve));
+  const panes = [];
+  for (const id of resolved) {
+    if (id !== "default" && running.has(id)) panes.push(running.get(id));
+  }
+  const focused = resolve(focusedID);
+  return {
+    panes,
+    focusedID: panes.some((item) => item.id === focused) ? focused : panes.at(-1)?.id || "",
+    defaultRunning: resolved.has("default") && running.has("default"),
+  };
+}
+
 export function desktopClipboardState({ ready, focused, visible, windowVisible, native }) {
   const connected = Boolean(ready && focused && native);
   return {

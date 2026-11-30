@@ -306,6 +306,16 @@ type staticDraftPendingError struct{ error }
 func (e staticDraftPendingError) Unwrap() error { return e.error }
 
 func (s *Server) checkNetworkIfWanted() error {
+	if cfg, err := loadConfig(s.configPath); err == nil && cfg.GuestVPN != nil {
+		if err := s.ensureGuestVPNBridge(cfg.GuestVPN); err != nil {
+			s.markGuestVPNDisconnected(guestVPNDisconnected)
+			return networkCheckError{err}
+		}
+		if !s.guestVPNConnected(cfg.GuestVPN) {
+			s.markGuestVPNDisconnected(guestVPNDisconnected)
+			return nil
+		}
+	}
 	s.mu.Lock()
 	paused := s.networkPaused
 	s.mu.Unlock()

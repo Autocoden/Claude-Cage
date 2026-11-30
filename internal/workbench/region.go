@@ -41,6 +41,19 @@ func autoRegionSettings(cfg cage.Config, preferences Preferences, location Locat
 	return cfg
 }
 
+func (s *Server) guestVPNRegionNeedsSync(cfg cage.Config, ip string) bool {
+	if cfg.GuestVPN == nil || ip == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	location, ok := s.locations[ip]
+	if s.location != nil && s.location.IP == ip {
+		location, ok = *s.location, true
+	}
+	return ok && autoRegionSettings(cfg, s.preferences, location) != cfg
+}
+
 func accountRegionOverrides(profile, nodeID string, preferences Preferences) (tz, language string) {
 	if nodeID == "" || (!preferences.AutoTimezone && !preferences.AutoLanguage) {
 		return "", ""

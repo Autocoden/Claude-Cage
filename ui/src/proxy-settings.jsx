@@ -66,6 +66,7 @@ import {
 import { RelayHopField } from "./relay-hop-field";
 import { ProxyYAMLInput } from "./proxy-yaml-input";
 import { LocalConfigImport } from "./local-config-import";
+import { GuestVPNSettings } from "./guest-vpn-settings";
 import { getClientContext } from "./client-context.mjs";
 import { useWindowVisibility } from "./window-visibility";
 import "./proxy.css";
@@ -93,7 +94,32 @@ function usageLabel(raw) {
     .filter(Boolean)
     .join(" · ");
 }
-export function ProxySettings({ status, onApplied, onConfirm, onDirty, onSetupState, initializing = false }) {
+export function ProxySettings(props) {
+  const context = getClientContext();
+  if (props.initializing || context.mode !== "local") return <ManagedProxySettings {...props} />;
+  return <LocalProxySettings key={context.connection_id} {...props} />;
+}
+
+function LocalProxySettings({ onDirty, ...props }) {
+  const [vpn, setVPN] = useState(null);
+  const [vpnDirty, setVPNDirty] = useState(false);
+  const [managedDirty, setManagedDirty] = useState(false);
+  useEffect(() => {
+    const request = new AbortController();
+    api("/guest-vpn", undefined, undefined, {}, { signal: request.signal }).then(setVPN, () => {});
+    return () => request.abort();
+  }, []);
+  useEffect(() => {
+    onDirty?.(vpnDirty || managedDirty);
+    return () => onDirty?.(false);
+  }, [onDirty, vpnDirty, managedDirty]);
+  return <>
+    {vpn?.supported && <GuestVPNSettings {...props} value={vpn} onChange={setVPN} onDirty={setVPNDirty} />}
+    {!vpn?.enabled && <ManagedProxySettings {...props} onDirty={setManagedDirty} />}
+  </>;
+}
+
+function ManagedProxySettings({ status, onApplied, onConfirm, onDirty, onSetupState, initializing = false }) {
   const tr = useTranslation();
   const windowVisible = useWindowVisibility();
   const [proxy, setProxy] = useState(null),

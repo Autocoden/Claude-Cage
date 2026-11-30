@@ -79,6 +79,9 @@ func reserveLocalProxyPortChange(ctx context.Context, profile string, previous, 
 	}
 	for _, environment := range environments {
 		other := filepath.Dir(environment.ConfigPath)
+		if cfg, err := loadConfig(environment.ConfigPath); err == nil && cfg.GuestVPN != nil && port == cfg.GuestVPN.HostPort {
+			return nil, errProxyPortReserved
+		}
 		if port == readControllerPort(other) {
 			return nil, errProxyPortReserved
 		}

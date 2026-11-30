@@ -117,6 +117,7 @@ type Server struct {
 	conversationViews                                map[string]conversationView // guarded by conversationMu
 	conversationGeneration                           atomic.Uint64
 	proxyStore                                       managedproxy.StoreReader // read-only monitor parses
+	guestVPN                                         guestVPNState
 	monitorTimingMu                                  sync.Mutex
 	monitorTimingLogs                                map[string]monitorTimingLog
 	mobileConnectMu                                  sync.Mutex
@@ -520,6 +521,9 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /api/settings/probe", s.probe)
 	mux.HandleFunc("POST /api/settings/dns-check", s.checkDNS)
 	mux.HandleFunc("GET /api/proxy", s.proxyStatus)
+	mux.HandleFunc("GET /api/guest-vpn", s.getGuestVPN)
+	mux.HandleFunc("POST /api/guest-vpn", s.setGuestVPN)
+	mux.HandleFunc("POST /api/guest-vpn/latency", s.guestVPNLatency)
 	mux.HandleFunc("GET /api/proxy/local-configs", s.proxyLocalConfigs)
 	mux.HandleFunc("POST /api/proxy/delay", s.proxyDelay)
 	mux.HandleFunc("GET /api/proxy/connections", s.proxyConnections)
@@ -981,29 +985,31 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, err := managedproxy.Applied(s.profile, v.Config.ProxyURL, v.Config.ProxyRevision)
-	if err != nil {
-		requestError(w, err)
-		return
-	}
 	old, err := loadConfig(s.configPath)
 	if err != nil {
 		requestError(w, err)
 		return
 	}
-	if !needsBootstrapPreflight(old, v.Config, p) {
-		if !s.vmRunning() {
-			checkCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-			ready := proxyInterfaceCoreRunning(checkCtx, s.profile, p)
-			cancel()
-			if !ready {
-				requestError(w, usererror.New("验证代理出口", proxyNotReadyReason, "请先启动环境", nil))
-				return
-			}
-		}
-		if err := s.ensureProxyInterfaceBeforeUse(r.Context()); err != nil {
+	if v.Config.GuestVPN == nil {
+		p, err := managedproxy.Applied(s.profile, v.Config.ProxyURL, v.Config.ProxyRevision)
+		if err != nil {
 			requestError(w, err)
 			return
+		}
+		if !needsBootstrapPreflight(old, v.Config, p) {
+			if !s.vmRunning() {
+				checkCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+				ready := proxyInterfaceCoreRunning(checkCtx, s.profile, p)
+				cancel()
+				if !ready {
+					requestError(w, usererror.New("验证代理出口", proxyNotReadyReason, "请先启动环境", nil))
+					return
+				}
+			}
+			if err := s.ensureProxyInterfaceBeforeUse(r.Context()); err != nil {
+				requestError(w, err)
+				return
+			}
 		}
 	}
 	loc, usedPreflight, err := s.probeCandidateLocation(r.Context(), old, v.Config, v.Preferences)

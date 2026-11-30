@@ -3523,5 +3523,11 @@
   "向上拆分": "U kala qaybi kor",
   "向下拆分": "U kala qaybi hoos",
   "调整终端窗格宽度": "Beddel ballaca qaybaha terminalka",
-  "调整终端窗格高度": "Beddel dhererka qaybaha terminalka"
+  "调整终端窗格高度": "Beddel dhererka qaybaha terminalka",
+  "实例内 VPN": "VPN-ka gudaha instance-ka",
+  "通过当前虚拟机中的 VPN 出网。隧道断开时暂停外网。": "Internetka ka gal VPN-ka ku jira mashiinka dalwaddii ee hadda. Gelitaanka internetku si ku-meelgaar ah ayuu u istaagaa haddii tunnel-ku go’o.",
+  "Linux VPN 接口": "Isku-xirka VPN ee Linux",
+  "VPN 网关主机名或 IP": "Magaca martigeliyaha ama cinwaanka IP ee albaabka VPN",
+  "预期出口国家代码": "Koodhka la filayo ee dalka laga baxo",
+  "在虚拟机内连接 OpenConnect 时，保留原端口与证书校验，并添加以下参数。": "Markaad OpenConnect kaga xidhmayso gudaha mashiinka dalwaddii, sii isticmaal dekeddii hore iyo xaqiijinta shahaadada, kuna dar halbeegyadan."
 }

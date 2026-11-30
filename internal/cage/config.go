@@ -29,6 +29,7 @@ type Config struct {
 	Locale          string                `json:"locale"`
 	BrowserLanguage string                `json:"browser_language"`
 	ExitPolicy      ExitPolicy            `json:"exit_policy"`
+	GuestVPN        *GuestVPNConfig       `json:"guest_vpn,omitempty"`
 	// DNS holds backup and bootstrap resolvers from dns.json beside this file.
 	DNS DNSOptions `json:"-"`
 	// TLSClientHelloSplit is loaded from workbench.json beside this file so
@@ -88,7 +89,8 @@ func (c Config) Validate() error {
 		return errors.New("proxy must use http, https or socks5")
 	}
 	// The proxy endpoint itself must not require the host DNS resolver.
-	if net.ParseIP(u.Hostname()) == nil {
+	proxyIP := net.ParseIP(u.Hostname())
+	if proxyIP == nil {
 		return errors.New("proxy endpoint must be a numeric IP address; DNS bootstrap is not allowed")
 	}
 	p, err := strconv.Atoi(u.Port())
@@ -97,6 +99,14 @@ func (c Config) Validate() error {
 	}
 	if u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 		return errors.New("proxy URL must not contain a path, query or fragment")
+	}
+	if c.GuestVPN != nil {
+		if err := c.GuestVPN.Validate(); err != nil {
+			return err
+		}
+		if proxyIP.IsLoopback() && p == c.GuestVPN.HostPort {
+			return errors.New("实例内 VPN 转接端口必须独立于原代理端口")
+		}
 	}
 	if _, err := validDoH(c.DNSURL); err != nil {
 		return err

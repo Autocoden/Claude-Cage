@@ -10,7 +10,7 @@ import {
   nextSidebarWidth,
 } from "./sidebar-width.mjs";
 import logo from "./logo.png";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Clock3,
   FolderOpen,
@@ -71,6 +71,7 @@ import {
   mergeBrowserTabs,
   shouldShowBrowserError,
 } from "./workspace-state.mjs";
+import { isRestorableTab, readWorkbenchResume, reconcileWorkbenchLayout, reconcileWorkbenchTerminals, writeWorkbenchResume } from "./workbench-resume.mjs";
 import { SafetyPanel } from "./safety";
 import { SafetyChecklistContext, SafetyMessage } from "./safety-message";
 import { networkState, isGuestLocalURL } from "./safety-state.mjs";
@@ -93,6 +94,12 @@ import { localizeBackendMessage } from "./backend-message.mjs";
 function App() {
   const tr = useTranslation();
   const { account } = useAccount();
+  const currentClient = getClientContext();
+  const [resume] = useState(() => readWorkbenchResume(currentClient));
+  const pendingResume = useRef(resume);
+  const [resumeReady, setResumeReady] = useState(!resume);
+  const [resumeDefaultDesktop, setResumeDefaultDesktop] = useState(Boolean(resume?.desktopOpen));
+  const [resumePluginView, setResumePluginView] = useState(resume?.pluginView || "");
   const [, refreshClientPreferences] = useState(0);
   useEffect(() => {
     const refresh = () => refreshClientPreferences((value) => value + 1);
@@ -116,15 +123,15 @@ function App() {
     return () => document.removeEventListener("scroll", onScroll, { capture: true });
   }, []);
   const claudeProfiles = useClaudeAccounts();
-  const [managementPage, setManagementPage] = useState("");
-  const [pluginPage, setPluginPage] = useState(null);
-  const [pluginSidebar, setPluginSidebar] = useState(false);
+  const [managementPage, setManagementPage] = useState(resume?.managementPage || "");
+  const [pluginPage, setPluginPage] = useState(resume?.pluginPage || null);
+  const [pluginSidebar, setPluginSidebar] = useState(Boolean(resume?.pluginSidebar));
   // pluginView is the plugin page open in the workspace: "<plugin>/<view id>".
-  const [pluginView, setPluginView] = useState("");
+  const [pluginView, setPluginView] = useState(resume?.pluginView || "");
   // floatingPluginViews holds open floating plugin view keys in z-order (last is topmost).
-  const [floatingPluginViews, setFloatingPluginViews] = useState([]);
+  const [floatingPluginViews, setFloatingPluginViews] = useState(resume?.floatingPluginViews || []);
   const [tailnetLogin, setTailnetLogin] = useState(null);
-  const [desktopOpen, setDesktopOpen] = useState(false);
+  const [desktopOpen, setDesktopOpen] = useState(Boolean(resume?.desktopOpen));
   const [defaultDesktopRunning, setDefaultDesktopRunning] = useState(false);
   const [defaultDesktopStopped, setDefaultDesktopStopped] = useState(false);
   const [defaultDesktopSignal, setDefaultDesktopSignal] = useState(0);
@@ -151,14 +158,14 @@ function App() {
     [settings, setSettings] = useState(null),
     [proxy, setProxy] = useState(null),
     [tabs, setTabs] = useState([]),
-    [layout, setLayout] = useState(() => ({ active: localStorage.getItem(clientStorageKey("cage-active")) || "" })),
+    [layout, setLayout] = useState(() => ({ active: resume ? "" : localStorage.getItem(clientStorageKey("cage-active")) || "" })),
     [browser, setBrowser] = useState({ tabs: [] }),
     [browserSettingsRevision, setBrowserSettingsRevision] = useState(0),
     [settingsOpen, setSettingsOpen] = useState(false),
     [guestSystem, setGuestSystem] = useState(undefined),
     [startRequest, setStartRequest] = useState(null),
     [settingsSection, setSettingsSection] = useState("keyboard"),
-    [home, setHome] = useState(true),
+    [home, setHome] = useState(resume?.home ?? true),
     [sidebarCollapsed, setSidebarCollapsed] = useState(
       readLocal(clientStorageKey("cage-sidebar-collapsed"), false),
     ),
@@ -173,7 +180,7 @@ function App() {
     [browserTabLayout, setBrowserTabLayout] = useState(
       readLocal(clientStorageKey("cage-browser-tab-layout"), "horizontal"),
     ),
-    [selectedProject, setSelectedProject] = useState(""),
+    [selectedProject, setSelectedProject] = useState(resume?.selectedProject || ""),
     [savedProjectOrder, setSavedProjectOrder] = useState(() =>
       readLocal(clientStorageKey("cage-sidebar-project-order"), {})),
     [savedProjectPins, setSavedProjectPins] = useState(() =>
@@ -223,6 +230,7 @@ function App() {
     browserIds = useRef(new Set()),
     initialized = useRef(false),
     browserStreamReady = useRef(false),
+    browserCatalogReady = useRef(false),
     browserSnapshot = useRef({ tabs: [] }),
     refreshStatus = useRef(null),
     launchAcknowledged = useRef(false),
@@ -273,11 +281,12 @@ function App() {
   const liveBrowser = webPanes.find(tab => tab.id === browser.active) || webPanes[0];
   const liveBrowserVisible = !managementPage && !desktopOpen && !showHome && status?.ready &&
     liveBrowser && splitReady && (!split || browser.active === liveBrowser.id);
-  const viewBeforeBrowser = useRef(null);
+  const viewBeforeBrowser = useRef(resume?.viewBeforeBrowser || null);
   const browserDismissed = useRef(false);
   const browserVisible = !desktopOpen && !showHome && webPanes.length > 0;
   const browserWasVisible = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!resumeReady) return;
     // Preserve the return destination until the last tab's removal is handled,
     // including removals received through events or fallback polling.
     if (browserWasVisible.current && !tabs.some(tab => tab.kind !== "terminal")) closeBrowser();
@@ -285,7 +294,7 @@ function App() {
       layout, home: showHome, desktopOpen, selectedProject,
     };
     browserWasVisible.current = browserVisible;
-  }, [browserVisible, layout, showHome, desktopOpen, selectedProject, tabs]);
+  }, [resumeReady, browserVisible, layout, showHome, desktopOpen, selectedProject, tabs]);
   const closeBrowser = () => {
     const previous = viewBeforeBrowser.current;
     browserDismissed.current = true;
@@ -305,7 +314,7 @@ function App() {
   const nativeSplitRef = useRef(null);
   nativeSplitRef.current = nativeSplit;
   useEffect(() => {
-    if (!status?.ready) { requestedSplit.current = false; return; }
+    if (!status?.ready || !resumeReady) { requestedSplit.current = false; return; }
     if (!leftId && !requestedSplit.current && !nativeSplitRef.current) return;
     requestedSplit.current = Boolean(leftId);
     let cancelled = false;
@@ -327,7 +336,7 @@ function App() {
     };
     splitQueue.current = splitQueue.current.then(apply);
     return () => { cancelled = true; };
-  }, [leftId, rightId, status?.ready, Boolean(!leftId && nativeSplit)]);
+  }, [leftId, rightId, status?.ready, resumeReady, Boolean(!leftId && nativeSplit)]);
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
   useEffect(() => {
@@ -343,7 +352,6 @@ function App() {
   const paneSide = id => !split ? "" : id === active ? layout.side :
     layout.side === "left" ? "right" : "left";
   const running = Boolean(status?.vm_running);
-  const currentClient = getClientContext();
   const remotePluginsSupported = isRemoteClient() && Boolean(currentClient.connection?.manifest?.capabilities?.remote_plugins);
   const pluginsAvailable = Boolean(status?.local_vm_storage) || remotePluginsSupported;
   // The plugin list stays current, slowly, so plugin pages can sit in the main sidebar.
@@ -354,10 +362,8 @@ function App() {
     .map(key => pages.find(page => page.key === key && page.floating))
     .filter(Boolean);
   const clientConnectionId = currentClient.connection_id || "local";
-  useEffect(() => {
-    setFloatingPluginViews([]);
-  }, [clientConnectionId]);
   const openPluginView = (page) => {
+    setResumePluginView("");
     if (page.floating) {
       setFloatingPluginViews(current =>
         current.includes(page.key)
@@ -403,7 +409,7 @@ function App() {
   const accountLogin = useRef("");
   const tabsBeforeLogin = useRef("");
   const [enrollmentID, setEnrollmentID] = useState("");
-  const lastHostCLIFocus = useRef("");
+  const lastHostCLIFocus = useRef(resume?.hostCLIFocus || "");
   const terminalAccounts = [...new Set(tabs.map(t=>t.claude_account_id).filter(Boolean))].sort().join(",");
   useEffect(() => {
     if (terminalAccounts && terminalAccounts.split(",").some(id => !claudeProfiles.accounts?.some(a => a.id === id))) {
@@ -430,7 +436,27 @@ function App() {
     status?.desktop_catalog_revision,
     handleDefaultDesktopRemoved,
     Boolean(status?.account_desktops_supported && (!running || status?.ready)),
+    resume?.desktop,
   );
+  useEffect(() => {
+    if (!desktopOpen) accountDesktops.cancelRestore();
+    else if (accountDesktops.restorePending && status?.ready && !status.account_desktops_supported) {
+      accountDesktops.cancelRestore();
+      setDesktopOpen(false);
+      setHome(true);
+    }
+  }, [desktopOpen, status?.ready, status?.account_desktops_supported, accountDesktops.cancelRestore, accountDesktops.restorePending]);
+  useLayoutEffect(() => {
+    if (!status?.ready || !resumeReady || (desktopOpen && accountDesktops.restorePending)) return;
+    writeWorkbenchResume(currentClient, {
+      layout, terminalGroups, home, desktopOpen, selectedProject,
+      desktop: { paneIDs: accountDesktops.panes.map(pane => pane.id), focusedID: accountDesktops.focusedID },
+      managementPage, pluginSidebar, pluginPage, pluginView, floatingPluginViews,
+      viewBeforeBrowser: viewBeforeBrowser.current, hostCLIFocus: lastHostCLIFocus.current,
+    }, tabs);
+  }, [currentClient, status?.ready, resumeReady, layout, terminalGroups, home, desktopOpen, selectedProject,
+    accountDesktops.panes, accountDesktops.focusedID, accountDesktops.restorePending, managementPage,
+    pluginSidebar, pluginPage, pluginView, floatingPluginViews, tabs]);
   useEffect(() => {
     if (!running) {
       setDefaultDesktopRunning(false);
@@ -588,6 +614,10 @@ function App() {
     setSettingsOpen(true);
   };
   const select = async (id, focusContent = true) => {
+    if (pendingResume.current) {
+      pendingResume.current = null;
+      setResumeReady(true);
+    }
     setTailnetLogin(null);
     setManagementPage("");
     const tab = tabs.find((t) => t.id === id);
@@ -599,7 +629,7 @@ function App() {
     setHome(false);
     if (tab?.kind === "browser-settings") setLayout({ active: id });
     else setActive(id);
-    if (!tab?.incognito) localStorage.setItem(clientStorageKey("cage-active"), id);
+    if (isRestorableTab(tab)) localStorage.setItem(clientStorageKey("cage-active"), id);
     if (tab?.kind === "terminal") setSelectedProject(tab.workspace);
     if (tab && tab.kind !== "terminal") {
       try {
@@ -1026,7 +1056,7 @@ function App() {
           if (next.job.error) notify(next.job.error);
         }
         if (next.ready) {
-          const fetchBrowser = !next.environment_update_required && (!browserStreamReady.current || !initialized.current);
+          const fetchBrowser = !next.environment_update_required && (!browserStreamReady.current || !initialized.current || !browserCatalogReady.current);
           const [browserResult, t] = await Promise.all([
             fetchBrowser ? api("/browser/tabs").then(result => {
               if (live) setBrowserError("");
@@ -1039,6 +1069,7 @@ function App() {
           ]);
           if (!live) return;
           const b = browserResult || browserSnapshot.current;
+          if (browserResult) browserCatalogReady.current = true;
           const legacyMetadata = readLocal(clientStorageKey("cage-tab-layout"), {})[next.environment_identity_directory || next.environment_directory || next.workspace] || {};
           for (const item of t) {
             const saved = legacyMetadata["terminal:" + item.id];
@@ -1075,18 +1106,32 @@ function App() {
             })),
           ];
           setTabs((previous) => mergeTabs(previous, all));
-          if (b.tabs.some(t => t.login && t.id === b.active) && !browserIds.current.has(b.active)) setManagementPage("");
-          if (!browserDismissed.current && initialized.current && b.active && b.active !== activeRef.current && !browserIds.current.has(b.active)) {
+          const saved = pendingResume.current;
+          const needsBrowser = [saved?.layout.active, saved?.layout.other, saved?.viewBeforeBrowser?.layout.active, saved?.viewBeforeBrowser?.layout.other]
+            .some(id => id && !id.startsWith("terminal:"));
+          if (saved && (!needsBrowser || browserCatalogReady.current || next.environment_update_required)) {
+            const restored = reconcileWorkbenchLayout(saved.layout, all);
+            restored.active ||= (all.find(tab => tab.id === b.active && isRestorableTab(tab)) || all.find(isRestorableTab))?.id || "";
+            setLayout(restored);
+            setTerminalGroups(reconcileWorkbenchTerminals(saved.terminalGroups, all));
+            if (saved.viewBeforeBrowser) viewBeforeBrowser.current = {
+              ...saved.viewBeforeBrowser, layout: reconcileWorkbenchLayout(saved.viewBeforeBrowser.layout, all),
+            };
+            pendingResume.current = null;
+            setResumeReady(true);
+          }
+          if (!saved && b.tabs.some(t => t.login && t.id === b.active) && !browserIds.current.has(b.active)) setManagementPage("");
+          if (!saved && !browserDismissed.current && initialized.current && b.active && b.active !== activeRef.current && !browserIds.current.has(b.active)) {
             setDesktopOpen(false);
             setHome(false);
           }
-          if (
+          if (!saved && (
             !activeRef.current ||
             !all.some((item) => item.id === activeRef.current) ||
             (!browserDismissed.current && initialized.current &&
               b.active &&
               !browserIds.current.has(b.active))
-          ) {
+          )) {
             // Let split reconciliation promote the remaining pane on close.
             const activeExists = all.some(item => item.id === activeRef.current);
             const splitGroup = terminalGroupsRef.current.find(tree => containsPane(tree, activeRef.current));
@@ -1281,6 +1326,7 @@ function App() {
     stream.onerror = () => { browserStreamReady.current = false; };
     stream.onmessage = (event) => {
       const b = JSON.parse(event.data);
+      browserCatalogReady.current = true;
       setBrowserError("");
       if (b.desktopFocus === true) {
         const currentDesktops = notificationViewRef.current.accountDesktops;
@@ -1294,6 +1340,7 @@ function App() {
             void currentDesktops.act(target, "start");
           } else if (!catalog?.default_removed) {
             currentDesktops?.clear();
+            setResumeDefaultDesktop(false);
             setDesktopOpen(true);
             setHome(false);
             setSettingsOpen(false);
@@ -1326,8 +1373,8 @@ function App() {
       if (
         b.active &&
         ((!browserDismissed.current && b.focus) ||
-          !activeRef.current ||
-          (!layoutRef.current.other && !activeRef.current.startsWith("terminal:")))
+          (!pendingResume.current && (!activeRef.current ||
+            (!layoutRef.current.other && !activeRef.current.startsWith("terminal:")))))
       )
         setActive(b.active);
       browserIds.current = new Set(b.tabs.map((t) => t.id));
@@ -1344,8 +1391,8 @@ function App() {
       (current?.title && current.title !== "新标签页"
         ? current.title + " · "
         : "") + "Cage";
-    if (active && !current?.incognito) localStorage.setItem(clientStorageKey("cage-active"), active);
-  }, [current?.url, current?.title, current?.incognito, active]);
+    if (active && isRestorableTab(current)) localStorage.setItem(clientStorageKey("cage-active"), active);
+  }, [current?.url, current?.title, current?.incognito, current?.login, current?.terminalKind, current?.id, active]);
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(""), 4500);
@@ -2040,6 +2087,7 @@ function App() {
               }
               if (catalog?.default_removed) return;
               accountDesktops.clear();
+              setResumeDefaultDesktop(false);
               setManagementPage("");
               setHome(false);
               setDesktopOpen(true);
@@ -2107,7 +2155,7 @@ function App() {
                   titleId={managementPage + "-title"}
                   sidebarCollapsed={sidebarCollapsed}
                   onExpand={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)}
-                  autoStart={!pluginDesktopStopped[openPage.key]}
+                  autoStart={!pluginDesktopStopped[openPage.key] && resumePluginView !== openPage.key}
                   refreshSignal={pluginDesktopSignal}
                   onRunningChange={(isRunning) => handlePluginDesktopRunning(openPage.key, isRunning)}
                   plugin={openPage.plugin} app={openPage.app} status={status} uploads={desktopFiles.uploads} visible={!settingsOpen && windowVisible}
@@ -2154,7 +2202,13 @@ function App() {
               sidebarCollapsed={sidebarCollapsed}
               onExpand={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)}
             />}
-            {!storageRecovery && desktopOpen && !accountDesktops.panes.length && <ClaudeDesktop
+            {!storageRecovery && desktopOpen && accountDesktops.restorePending && <div className="desktop-empty" role="status">
+              {accountDesktops.restoreError ? <>
+                <span>{tr(accountDesktops.restoreError)}</span>
+                <button onClick={() => void accountDesktops.refresh()}>{tr("重试")}</button>
+              </> : <><LoaderCircle size={20} className="spin" />{tr("正在连接工作区…")}</>}
+            </div>}
+            {!storageRecovery && desktopOpen && !accountDesktops.restorePending && !accountDesktops.panes.length && <ClaudeDesktop
               uploads={desktopFiles.uploads}
               onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }}
               status={status} visible={!settingsOpen && !managementPage} remoteRef={remote}
@@ -2163,7 +2217,7 @@ function App() {
               sidebarCollapsed={sidebarCollapsed}
               onExpand={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)}
               refreshSignal={defaultDesktopSignal}
-              autoStart={!defaultDesktopStopped}
+              autoStart={!defaultDesktopStopped && !resumeDefaultDesktop}
               onRunningChange={handleDefaultDesktopRunning}
             />}
             {status.environment_update_required && !busy && (
@@ -2458,7 +2512,7 @@ function App() {
                     ? [
                         status.safety?.exit_ip || status.location?.ip,
                         status.location?.country,
-                        status.location?.city,
+                        status.location?.city !== status.location?.country ? status.location?.city : "",
                       ].filter(Boolean).join(" · ")
                     : tr("指定代理出口")}
               </span>
@@ -2471,8 +2525,9 @@ function App() {
             </button>
             <span className="status-divider" />
             <NetworkLatency
-              key={`${proxy?.selected}:${proxy?.revision}:${running}:${busy}:${Boolean(connectionError)}`}
-              enabled={running && !busy && !connectionError}
+              key={`${clientConnectionId}:${proxy?.guest_vpn ? network.mode : "managed"}:${proxy?.selected}:${proxy?.revision}:${running}:${busy}:${Boolean(connectionError)}`}
+              enabled={running && !busy && !connectionError && (!proxy?.guest_vpn || network.mode === "open")}
+              guestVPN={proxy?.guest_vpn === true}
               revision={proxy?.revision}
               selected={proxy?.selected}
             />

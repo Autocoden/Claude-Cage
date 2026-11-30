@@ -36,6 +36,9 @@ func selectProxyExitPolicy(next *managedproxy.Store, previous managedproxy.Store
 // Save a user-confirmed or first-use binding with the applied final exit. If the
 // node store cannot be saved, restore the active configuration as well.
 func (s *Server) saveExitPolicyConfig(cfg cage.Config) error {
+	if cfg.GuestVPN != nil {
+		return writePrivate(s.configPath, cfg)
+	}
 	old, err := loadConfig(s.configPath)
 	if err != nil {
 		return err

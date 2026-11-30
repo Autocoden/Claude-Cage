@@ -242,6 +242,29 @@ func TestCheckProxyTransportReportsStaleInterfaceBeforeProbe(t *testing.T) {
 	}
 }
 
+func TestCheckProxyTransportUsesGuestVPN(t *testing.T) {
+	origCheck, origProbe := checkProxyInterfaceBinding, probeProxyExitIP
+	t.Cleanup(func() {
+		checkProxyInterfaceBinding, probeProxyExitIP = origCheck, origProbe
+	})
+	checkProxyInterfaceBinding = func(context.Context, string) error {
+		t.Fatal("guest VPN checks must not inspect the managed proxy interface")
+		return nil
+	}
+	cfg := cage.DefaultConfig()
+	cfg.GuestVPN = &cage.GuestVPNConfig{Device: "cage-forti0"}
+	want := errors.New("guest VPN offline")
+	probeProxyExitIP = func(_ context.Context, checked cage.Config) (string, error) {
+		if checked.GuestVPN != cfg.GuestVPN {
+			t.Fatal("probe lost the guest VPN configuration")
+		}
+		return "", want
+	}
+	if err := checkProxyTransport(context.Background(), t.TempDir(), cfg); !errors.Is(err, want) {
+		t.Fatalf("guest VPN probe returned %v, want %v", err, want)
+	}
+}
+
 func TestVerifyVMAssetsPermissionHint(t *testing.T) {
 	permErr := fmt.Errorf("mkdir %s: %w", filepath.Join("Temp", "cage-vm-assets-1"), os.ErrPermission)
 	err := verifyVMAssets(

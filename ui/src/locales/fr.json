@@ -3523,5 +3523,11 @@
   "向上拆分": "Scinder vers le haut",
   "向下拆分": "Scinder vers le bas",
   "调整终端窗格宽度": "Ajuster la largeur des terminaux",
-  "调整终端窗格高度": "Ajuster la hauteur des terminaux"
+  "调整终端窗格高度": "Ajuster la hauteur des terminaux",
+  "实例内 VPN": "VPN dans l’instance",
+  "通过当前虚拟机中的 VPN 出网。隧道断开时暂停外网。": "L’accès à Internet passe par le VPN de cette machine virtuelle. Si le tunnel est déconnecté, l’accès est suspendu.",
+  "Linux VPN 接口": "Interface VPN Linux",
+  "VPN 网关主机名或 IP": "Nom d’hôte ou adresse IP de la passerelle VPN",
+  "预期出口国家代码": "Code pays de sortie attendu",
+  "在虚拟机内连接 OpenConnect 时，保留原端口与证书校验，并添加以下参数。": "Lors de la connexion à OpenConnect dans la machine virtuelle, conservez le port d’origine et la vérification du certificat, puis ajoutez le paramètre suivant."
 }

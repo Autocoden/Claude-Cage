@@ -489,6 +489,9 @@ func (s *Server) routeAccountCommand(ctx context.Context, id, command string) (s
 }
 
 func (s *Server) routeSelected(ctx context.Context, a claudeAccount, command string) (string, error) {
+	if s.effectiveAccountProxyNode(a.ProxyNodeID) == "" {
+		return command, nil
+	}
 	if err := s.ensureAccountNetwork(ctx, a.ID, a.ProxyNodeID); err != nil {
 		return "", err
 	}

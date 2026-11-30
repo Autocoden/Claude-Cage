@@ -35,6 +35,7 @@ import {
   hasDefaultDesktop,
   isMultiDesktopMode,
   reconcileAccountDesktopPanes,
+  restoreAccountDesktopPanes,
   soleDesktopInstance,
 } from "./account-desktop-state.mjs";
 
@@ -100,11 +101,23 @@ function DesktopCreateForm({ catalog, accountID, onAccountChange, disabled, pend
   );
 }
 
-export function useAccountDesktops(onShow, onHide, notify, confirm, visible, revision, onDefaultRemoved, preload = false) {
+export function useAccountDesktops(onShow, onHide, notify, confirm, visible, revision, onDefaultRemoved, preload = false, restore = null) {
   const [expanded, setExpanded] = useState(false);
   const [catalog, setCatalog] = useState(null);
   const [panes, setPanes] = useState([]);
+  const [focusedID, setFocusedID] = useState("");
   const [pending, setPending] = useState("");
+  const restoreRef = useRef(restore?.paneIDs?.length ? restore : null);
+  const [restorePending, setRestorePending] = useState(Boolean(restoreRef.current));
+  const [restoreError, setRestoreError] = useState("");
+  const restoreReady = useRef(false);
+  restoreReady.current = preload;
+  const cancelRestore = useCallback(() => {
+    if (!restoreRef.current) return;
+    restoreRef.current = null;
+    setRestorePending(false);
+    setRestoreError("");
+  }, []);
   const lock = useRef(false);
   const generation = useRef(0);
   const panesRef = useRef(panes);
@@ -120,6 +133,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
   onDefaultRemovedRef.current = onDefaultRemoved;
   const refresh = useCallback(async (background = false, silent = false) => {
     const g = ++generation.current;
+    if (restoreRef.current) setRestoreError("");
     try {
       const next = await api("/desktop-instances");
       if (g !== generation.current) return;
@@ -132,6 +146,16 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
       }
       previousDefaultRedirect.current = nextDefaultRedirect;
       setCatalog(next);
+      if (restoreRef.current) {
+        if (restoreReady.current && Array.isArray(next?.instances)) {
+          const restored = restoreAccountDesktopPanes(restoreRef.current, next);
+          cancelRestore();
+          setPanes(restored.panes);
+          setFocusedID(restored.focusedID);
+          if (!restored.panes.length && !restored.defaultRunning) onHideRef.current?.();
+        }
+        return next;
+      }
       if (Boolean(visibleRef.current) && panesRef.current.length === 0 && next?.default_removed) {
         onDefaultRemovedRef.current?.();
         onHideRef.current?.();
@@ -139,9 +163,12 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
       setPanes((old) => reconcileAccountDesktopPanes(old, next, Boolean(visibleRef.current)));
       return next;
     } catch (e) {
-      if (g === generation.current && !silent && !(background && e.status === 409)) notifyRef.current(e.message);
+      if (g === generation.current) {
+        if (restoreRef.current) setRestoreError(e.message);
+        else if (!silent && !(background && e.status === 409)) notifyRef.current(e.message);
+      }
     }
-  }, []);
+  }, [cancelRestore]);
   // Guest login and window lifecycle events advance the revision in the
   // normal workbench status response. Idle panes need no extra SSH polling.
   useEffect(() => {
@@ -169,6 +196,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
         account = await api("/desktop-instances", {account_id: account.id});
         setPending(account.id);
       }
+      if (action === "start") cancelRestore();
       if (action === "start" && account.id === "default") {
         setPanes([]); onShow(); return true;
       }
@@ -248,12 +276,21 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
     expanded,
     catalog,
     panes,
+    focusedID: panes.some((pane) => pane.id === focusedID) ? focusedID : panes.at(-1)?.id || "",
+    setFocusedID,
     pending,
+    restorePending,
+    restoreError,
+    cancelRestore,
     act,
     rename,
     remove,
     refresh,
-    clear: () => setPanes([]),
+    clear: () => {
+      cancelRestore();
+      setPanes([]);
+      setFocusedID("");
+    },
     expand: () => setExpanded(true),
     toggle: () => {
       setExpanded(!expanded);
@@ -820,16 +857,13 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
   ref,
 ) {
   const tr = useTranslation();
-  const [focusedID, setFocusedID] = useState("");
   const [closedChooser, setClosedChooser] = useState("");
   const controls = useRef(new Map());
   const setControl = useCallback((id, control) => {
     if (control) controls.current.set(id, control);
     else controls.current.delete(id);
   }, []);
-  const activePaneID = model.panes.some((pane) => pane.id === focusedID)
-    ? focusedID
-    : (model.panes[model.panes.length - 1]?.id || "");
+  const activePaneID = model.focusedID;
   useImperativeHandle(
     ref,
     () => ({
@@ -900,7 +934,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
           visible={visible}
           windowVisible={windowVisible}
           focused={activePaneID === a.id}
-          onFocus={() => setFocusedID(a.id)}
+          onFocus={() => model.setFocusedID(a.id)}
           keyboard={keyboard}
           systemClipboard={systemClipboard}
           onStatus={onStatus}

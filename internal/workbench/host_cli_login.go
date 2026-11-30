@@ -96,8 +96,8 @@ func (s *Server) hostCLILogin(ctx context.Context, c *hostCLIConn) error {
 				if err != nil {
 					return err
 				}
-				if a.ProxyNodeID != "" {
-					if err = s.ensureAccountNetwork(ctx, a.ID, a.ProxyNodeID); err != nil {
+				if node := s.effectiveAccountProxyNode(a.ProxyNodeID); node != "" {
+					if err = s.ensureAccountNetwork(ctx, a.ID, node); err != nil {
 						return err
 					}
 					data["route"] = a.ID

@@ -61,6 +61,60 @@ func TestProxyRevisionRevokesOldReportAtSameEndpoint(t *testing.T) {
 	}
 }
 
+func TestGuestVPNRegionRefreshRevokesLeaseWithoutChangingTransport(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.ProxyRevision = "managed"
+	vpn := testGuestVPNConfig()
+	cfg.GuestVPN = &vpn
+	gate, err := NewEgressGate(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gate.Close("done")
+	if err := gate.BeginCheck(); err != nil {
+		t.Fatal(err)
+	}
+	state := gate.Status()
+	report := SafetyReport{Policy: SafetyPolicyVersion, ID: "old-region", RunID: state.RunID, CheckID: state.CheckID, Configuration: cfg.Fingerprint(), CreatedAt: time.Now()}
+	for _, id := range requiredSafetyChecks {
+		report.Checks = append(report.Checks, SafetyCheck{ID: id, State: CheckPassed, Critical: true, Evidence: "test", CheckedAt: time.Now()})
+	}
+	if err := gate.Grant(report); err != nil {
+		t.Fatal(err)
+	}
+	next := cfg
+	next.Timezone, next.Locale, next.BrowserLanguage = "Asia/Singapore", "en_SG.UTF-8", "en-SG"
+	if err := gate.SyncProxyRevision(next); err != nil {
+		t.Fatalf("sync VPN region: %v", err)
+	}
+	state = gate.Status()
+	if state.Mode != GateClosed || state.Report != nil || state.Configuration != next.Fingerprint() {
+		t.Fatal("old authorization survived VPN region changes")
+	}
+	if err := gate.BeginCheck(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gate.Grant(report); err == nil {
+		t.Fatal("old region report granted access")
+	}
+	changed := next
+	changed.GuestVPN = &GuestVPNConfig{HostPort: vpn.HostPort + 1, Token: vpn.Token, Device: vpn.Device, GatewayHost: vpn.GatewayHost, GatewayPort: vpn.GatewayPort}
+	if err := gate.SyncProxyRevision(changed); err == nil {
+		t.Fatal("VPN transport changed without restarting the environment")
+	}
+	managed := cfg
+	managed.GuestVPN = nil
+	managedGate, err := NewEgressGate(managed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer managedGate.Close("done")
+	managed.Timezone = next.Timezone
+	if err := managedGate.SyncProxyRevision(managed); err == nil {
+		t.Fatal("legacy managed proxy accepted unrelated live region changes")
+	}
+}
+
 func TestProxyRevisionControlUpdatesHostRunningRecord(t *testing.T) {
 	profile := t.TempDir()
 	if _, err := guestprofile.Create(profile, guestprofile.Options{}); err != nil {

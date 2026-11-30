@@ -601,8 +601,8 @@ func (s *Server) defaultDesktopScope(ctx context.Context) (string, error) {
 	}
 	mode := "shared"
 	config := "[Service]\nBindReadOnlyPaths=" + marker + ":/run/cage-desktop/account-scope\n"
-	if account.ProxyNodeID != "" {
-		if err := s.ensureAccountNetwork(ctx, account.ID, account.ProxyNodeID); err != nil {
+	if node := s.effectiveAccountProxyNode(account.ProxyNodeID); node != "" {
+		if err := s.ensureAccountNetwork(ctx, account.ID, node); err != nil {
 			return "", err
 		}
 		mode = "node"

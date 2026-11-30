@@ -139,6 +139,9 @@ func (r *localEnvironmentRegistry) create(name string) (localEnvironment, error)
 			return localEnvironment{}, fmt.Errorf("无法读取环境 %s 的代理端口：%w", environment.Name, err)
 		}
 		ports = append(ports, proxy.Port)
+		if cfg, err := loadConfig(environment.ConfigPath); err == nil && cfg.GuestVPN != nil {
+			ports = append(ports, cfg.GuestVPN.HostPort)
+		}
 		ports = append(ports, readControllerPort(filepath.Dir(environment.ConfigPath)))
 	}
 	ports = append(ports, readControllerPort(filepath.Dir(desktopConfigPath(r.defaultConfig))))

@@ -229,7 +229,12 @@ var editorTheme string
 var GuestThemeScript string
 
 //go:embed guest-start.sh
-var guestStart string
+var guestStartTemplate string
+
+//go:embed guest-browser-preferences.py
+var guestBrowserPreferences string
+
+var guestStart = strings.Replace(guestStartTemplate, "# CAGE_BROWSER_PREFERENCES\n", browserPreferencesScript(), 1)
 
 //go:embed guest-env.sh
 var guestEnv string
@@ -386,6 +391,24 @@ func (c Config) EnvironmentScript() string {
 		env += fmt.Sprintf("export %s=%s\n", GuestThemeEnv, shellescape.Quote(theme))
 	}
 	return env + guestEnv
+}
+
+func browserPreferencesScript() string {
+	return "sudo -u cage-browser env CAGE_LANGUAGE=\"$CAGE_LANGUAGE\" CAGE_GUEST_THEME=\"${CAGE_GUEST_THEME:-}\" python3 - <<'PYCODE'\n" + guestBrowserPreferences + "PYCODE\n"
+}
+
+// GuestRegionScript applies a region to the existing guest. Only the browser
+// restarts so its process environment and profile preferences agree again.
+func (c Config) GuestRegionScript() string {
+	body := c.EnvironmentScript() + `
+sudo systemctl stop cage-browser.service
+trap 'sudo systemctl start cage-browser.service >/dev/null 2>&1 || true' EXIT
+` + browserPreferencesScript() + `
+sudo systemctl start cage-browser.service
+trap - EXIT
+sudo python3 /usr/local/lib/cage-wait-services.py
+`
+	return c.GuestProfile.Linux(body)
 }
 
 func (c Config) StartScript() string {

@@ -1,6 +1,11 @@
 .proxy-manager {
   margin-bottom: 28px;
 }
+.guest-vpn-guide code {
+  align-self: flex-start;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 .proxy-heading {
   display: flex;
   align-items: center;

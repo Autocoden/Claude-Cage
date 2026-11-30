@@ -11,12 +11,39 @@ import {
   isMultiDesktopMode,
   mergedDefaultInstance,
   reconcileAccountDesktopPanes,
+  restoreAccountDesktopPanes,
   soleDesktopInstance,
   visibleDesktopCount,
 } from "./account-desktop-state.mjs";
 
 const instanceA = { id: "a".repeat(24), number: 1, label: "工作账号", running: true };
 const instanceB = { id: "b".repeat(24), number: 2, label: "备用账号", running: true };
+
+test("restores running desktop panes in checkpoint order and follows the focused redirect", () => {
+  const replaced = "c".repeat(24);
+  const stopped = { id: "d".repeat(24), running: false };
+  assert.deepEqual(restoreAccountDesktopPanes({
+    paneIDs: [instanceB.id, replaced, instanceA.id, stopped.id, "removed"], focusedID: replaced,
+  }, {
+    instances: [instanceA, instanceB, stopped],
+    redirects: { [replaced]: instanceA.id },
+  }), {
+    panes: [instanceB, instanceA], focusedID: instanceA.id, defaultRunning: false,
+  });
+});
+
+test("skips unavailable panes and only returns to default through a running redirect", () => {
+  const checkpoint = { paneIDs: [instanceB.id, instanceA.id], focusedID: instanceB.id };
+  assert.deepEqual(restoreAccountDesktopPanes(checkpoint, { instances: [instanceA] }), {
+    panes: [instanceA], focusedID: instanceA.id, defaultRunning: false,
+  });
+  const redirects = { [instanceB.id]: "default" };
+  for (const running of [true, false]) {
+    assert.deepEqual(restoreAccountDesktopPanes(checkpoint, {
+      instances: [{ id: "default", running }], redirects,
+    }), { panes: [], focusedID: "", defaultRunning: running });
+  }
+});
 
 test("isolated desktop clipboard stays connected across window occlusion and pauses polling only", () => {
   const active = desktopClipboardState({

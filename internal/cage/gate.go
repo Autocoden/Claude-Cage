@@ -104,9 +104,10 @@ func NewEgressGate(cfg Config) (*EgressGate, error) {
 }
 
 // SyncProxyRevision revokes every old connection/report while preserving the
-// VM. A new proxy generation may carry its node's exit policy. Transports and
-// guest settings stay identical. Completing a previously empty anchor is also
-// allowed; both changes revoke authorization and require a fresh safety report.
+// VM. A new proxy generation may carry its node's exit policy. An unchanged
+// guest VPN may synchronize region settings already applied inside the guest.
+// Completing a previously empty anchor is also allowed. Each change revokes
+// authorization and requires a fresh safety report.
 func (g *EgressGate) SyncProxyRevision(cfg Config) error {
 	if err := cfg.Validate(); err != nil {
 		return err
@@ -123,12 +124,19 @@ func (g *EgressGate) SyncProxyRevision(cfg Config) error {
 	if before.ProxyRevision != after.ProxyRevision || initialBinding {
 		before.ExitPolicy, after.ExitPolicy = ExitPolicy{}, ExitPolicy{}
 	}
+	reason := "代理节点已变更，等待重新检查"
+	if before.GuestVPN != nil && after.GuestVPN != nil && *before.GuestVPN == *after.GuestVPN {
+		if before.Timezone != after.Timezone || before.Locale != after.Locale || before.BrowserLanguage != after.BrowserLanguage {
+			reason = "环境地区已更新，等待重新检查"
+		}
+		before.Timezone, before.Locale, before.BrowserLanguage = after.Timezone, after.Locale, after.BrowserLanguage
+	}
 	before.ProxyRevision, after.ProxyRevision = "", ""
 	if !reflect.DeepEqual(before, after) || cfg.ProxyRevision == "" {
 		g.mu.Unlock()
 		return errors.New("出口地址或环境设置变化需要重启环境")
 	}
-	connections := g.transitionLocked(GateClosed, false, "代理节点已变更，等待重新检查")
+	connections := g.transitionLocked(GateClosed, false, reason)
 	g.config = cfg
 	g.state.Configuration = cfg.Fingerprint()
 	g.state.Report = nil

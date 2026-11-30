@@ -56,6 +56,9 @@ func (m *nodeListeners) prepare(id string) error {
 	if err != nil {
 		return err
 	}
+	if cfg.GuestVPN != nil {
+		return errors.New("实例内 VPN 模式下，账号使用实例的统一出口")
+	}
 	profile := filepath.Dir(m.configPath)
 	store, err := managedproxy.Applied(profile, cfg.ProxyURL, cfg.ProxyRevision)
 	if err != nil {

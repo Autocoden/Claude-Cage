@@ -179,7 +179,7 @@ func (s *Server) finishLocationProbe(cfg cage.Config, loc Location, probeErr err
 	if err != nil {
 		return err
 	}
-	if current.ProxyURL != cfg.ProxyURL || current.ProxyRevision != cfg.ProxyRevision || current.DNSURL != cfg.DNSURL || current.DNS != cfg.DNS {
+	if current.ProxyURL != cfg.ProxyURL || current.ProxyRevision != cfg.ProxyRevision || current.DNSURL != cfg.DNSURL || current.DNS != cfg.DNS || !sameGuestVPN(current.GuestVPN, cfg.GuestVPN) {
 		return nil
 	}
 	observed := loc.exitLocation()
@@ -680,6 +680,16 @@ func (s *Server) runSafetyCheck() (returned error) {
 		_ = s.closeProxyGate(err.Error())
 		return err
 	}
+	if cfg.GuestVPN != nil {
+		if err := s.ensureGuestVPNBridge(cfg.GuestVPN); err != nil {
+			s.markGuestVPNDisconnected(guestVPNDisconnected)
+			return err
+		}
+		if !s.guestVPNConnected(cfg.GuestVPN) {
+			s.markGuestVPNDisconnected(guestVPNDisconnected)
+			return errors.New(guestVPNDisconnected)
+		}
+	}
 	client, err := s.gateClient()
 	if err != nil {
 		s.mu.Lock()
@@ -735,35 +745,64 @@ func (s *Server) runSafetyCheck() (returned error) {
 		}
 		s.mu.Unlock()
 	}()
-	if cfg.ExitPolicy.NeedsBinding() {
-		s.setMessage("正在首次绑定此出口节点的 IP 或地区…")
-		s.mu.Lock()
-		options := s.preferences.locationOptions()
-		s.mu.Unlock()
-		loc, err := probeLocation(ctx, cfg, options)
+	s.mu.Lock()
+	preferences := s.preferences
+	s.mu.Unlock()
+	bindExit := cfg.ExitPolicy.NeedsBinding()
+	syncRegion := cfg.GuestVPN != nil && (preferences.AutoTimezone || preferences.AutoLanguage)
+	if bindExit || syncRegion {
+		if syncRegion {
+			s.setMessage("正在验证实例内 VPN 的出口地区…")
+		} else {
+			s.setMessage("正在首次绑定此出口节点的 IP 或地区…")
+		}
+		loc, err := probeEnvironmentLocation(ctx, cfg, preferences)
 		if err != nil {
 			return err
 		}
-		cfg.ExitPolicy = cfg.ExitPolicy.BindMissing(loc.exitLocation())
 		observed := loc.exitLocation()
-		if result, message := cfg.ExitPolicy.Evaluate(loc.IP, &observed); result != cage.CheckPassed {
+		updated := cfg
+		updated.ExitPolicy = cfg.ExitPolicy.BindMissing(observed)
+		if result, message := updated.ExitPolicy.Evaluate(loc.IP, &observed); result != cage.CheckPassed {
 			return errors.New(message)
 		}
-		if err := s.saveExitPolicyConfig(cfg); err != nil {
-			return err
+		if syncRegion {
+			region := autoRegionSettings(updated, preferences, loc)
+			if region != updated {
+				if err := region.Validate(); err != nil {
+					return err
+				}
+				s.setMessage("正在应用 VPN 出口的时区与语言…")
+				if _, err := s.guestControl(ctx, region.GuestRegionScript(), "vpn-region"); err != nil {
+					return usererror.Wrap("应用实例内 VPN 出口地区", err, "请重新检测。外网保持关闭。")
+				}
+				updated = region
+			}
+			s.mu.Lock()
+			s.recordLocationProbeLocked(loc, nil)
+			s.mu.Unlock()
 		}
-		// Completing an empty anchor changes the fingerprint. Revoke the first
-		// check and collect all evidence again under the bound configuration.
-		s.safetyOp.Lock()
-		_, err = client.SyncProxyRevision(ctx)
-		if err == nil {
-			state, err = client.BeginCheck(ctx)
+		if updated != cfg {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := s.saveExitPolicyConfig(updated); err != nil {
+				return err
+			}
+			// Restart the restricted checks with the new configuration. The VPN
+			// and VM stay running, and an old report cannot grant a new lease.
+			s.safetyOp.Lock()
+			_, err = client.SyncProxyRevision(ctx)
+			if err == nil {
+				state, err = client.BeginCheck(ctx)
+			}
+			s.safetyOp.Unlock()
+			if err != nil {
+				return err
+			}
+			cfg = updated
+			s.publishGate(state)
 		}
-		s.safetyOp.Unlock()
-		if err != nil {
-			return err
-		}
-		s.publishGate(state)
 	}
 	report := cage.SafetyReport{Policy: cage.SafetyPolicyVersion, ID: randomToken()[:32], RunID: state.RunID, CheckID: state.CheckID, Configuration: cfg.Fingerprint(), CreatedAt: time.Now()}
 	defer func() {
@@ -979,6 +1018,9 @@ func (s *Server) runSafetyCheck() (returned error) {
 				result, message = observed, why
 			}
 		}
+		if result == cage.CheckPassed && s.guestVPNRegionNeedsSync(cfg, hostIP) {
+			result, message = cage.CheckUnknown, "VPN 出口地区已变化，等待重新同步时区与语言"
+		}
 	}
 	set("exit_consistency", result, message, "选择非中国大陆出口，并核对静态 IP 或允许地区；静态 IP 和不限地区均须确认出口国家，已有基准不会随重检改变")
 	report.Checks = append(report.Checks, cage.SafetyCheck{ID: "third_party_reputation", Title: "第三方 IP 信誉", State: cage.CheckUnknown, CheckedAt: time.Now(), Evidence: "未自动获取社区评分。可在 Cage 浏览器中打开补充检查；结果不替代底层隔离证据。"})
@@ -1170,6 +1212,9 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 			if result != cage.CheckPassed {
 				issue = message
 				recoverable = result == cage.CheckUnknown
+			} else if s.guestVPNRegionNeedsSync(cfg, ip) {
+				issue = "VPN 出口地区已变化，等待重新同步时区与语言"
+				recoverable = true
 			}
 		}
 	}

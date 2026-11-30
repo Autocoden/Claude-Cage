@@ -25,7 +25,7 @@ import (
 )
 
 // Egress has one upstream and no direct fallback. It lives in the hostagent,
-// outside the VM. The guest never receives the upstream credentials.
+// outside the VM. Managed proxy credentials remain outside the guest.
 type Egress struct {
 	upstream *url.URL
 	dnsURLs  []string
@@ -38,6 +38,7 @@ type Egress struct {
 	client           *http.Client
 	public           netguard.Policy
 	connect          proxy.ContextDialer
+	guestVPNToken    string
 	splitClientHello bool
 }
 
@@ -97,6 +98,10 @@ func NewEgress(c Config) (*Egress, error) {
 		connect:          &net.Dialer{Timeout: 20 * time.Second, KeepAlive: 30 * time.Second},
 		splitClientHello: c.TLSClientHelloSplit,
 	}
+	if c.GuestVPN != nil {
+		e.upstream = c.GuestVPN.proxyURL()
+		e.guestVPNToken = c.GuestVPN.Token
+	}
 	e.client = &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{Proxy: nil, DialContext: e.DialContext, ForceAttemptHTTP2: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("DNS redirect refused") }}
 	return e, nil
 }
@@ -152,6 +157,10 @@ func (e *Egress) DialContext(ctx context.Context, network, addr string) (net.Con
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	if strings.HasPrefix(e.upstream.Scheme, "socks5") {
+		action := "连接指定 SOCKS5 代理"
+		if e.guestVPNToken != "" {
+			action = "连接实例内 VPN"
+		}
 		var auth *proxy.Auth
 		if e.upstream.User != nil {
 			p, _ := e.upstream.User.Password()
@@ -167,11 +176,17 @@ func (e *Egress) DialContext(ctx context.Context, network, addr string) (net.Con
 		}
 		c, err := e.connect.DialContext(ctx, "tcp", e.upstream.Host)
 		if err != nil {
-			return nil, proxyConnectionError(ctx, "连接指定 SOCKS5 代理", err)
+			return nil, proxyConnectionError(ctx, action, err)
+		}
+		if e.guestVPNToken != "" {
+			if err := authenticateGuestVPNBridge(ctx, c, e.guestVPNToken); err != nil {
+				_ = c.Close()
+				return nil, proxyConnectionError(ctx, action, err)
+			}
 		}
 		if _, err := handshake.DialWithConn(ctx, c, "tcp", addr); err != nil {
 			_ = c.Close()
-			return nil, proxyConnectionError(ctx, "连接指定 SOCKS5 代理", err)
+			return nil, proxyConnectionError(ctx, action, err)
 		}
 		return e.wrapConn(c), nil
 	}

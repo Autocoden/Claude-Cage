@@ -177,6 +177,7 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 	if s.desktopAction != nil {
 		return s.desktopAction(parent, instance, account, action)
 	}
+	account.ProxyNodeID = s.effectiveAccountProxyNode(account.ProxyNodeID)
 	var err error
 	scope := "stop"
 	if action == "delete" {

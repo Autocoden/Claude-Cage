@@ -64,6 +64,8 @@ func AgentOperations() []AgentOperation {
 	ops[len(ops)-1].InputSchema["properties"].(map[string]any)["patch"].(map[string]any)["properties"].(map[string]any)["exit_policy"] = object(map[string]string{"mode": "string", "scope": "string", "ip": "string", "country_code": "string", "region": "string", "city": "string"})
 	post("settings.restore", "Restore the saved previous settings and restart the environment; inspect status and obtain permission to interrupt work first", "/api/restore", object(nil))
 	get("proxy.status", "List source and node IDs without subscription URLs or node secrets", "/api/proxy")
+	get("guest-vpn.status", "Read whether this local environment uses its guest VPN, without exposing relay credentials", "/api/guest-vpn")
+	post("guest-vpn.configure", "Select in-guest VPN egress for the local environment; changing modes restarts a running environment", "/api/guest-vpn", from(guestVPNRequest{}))
 	proxy := from(proxyInput{})
 	// The operation name already selects the action.
 	delete(proxy["properties"].(map[string]any), "action")
