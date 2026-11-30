@@ -1,4 +1,6 @@
 {
+  "默认环境": "Environnement par défaut",
+  "新建本机环境": "Créer un environnement local",
   "启动 Linux 基础环境": "Démarrer l’environnement Linux de base",
   "准备 Linux 环境": "Préparer l’environnement Linux",
   "虚拟机内存分配失败": "Impossible d’allouer la mémoire de la machine virtuelle",

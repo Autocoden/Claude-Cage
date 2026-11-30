@@ -351,7 +351,10 @@ export function WorkspaceSidebar({
         </button>
       </div>
       <nav className="sidebar-navigation" aria-label={tr("主导航")}>
-        {ssh && <button className="sidebar-link ssh-navigation" onClick={ssh.open} aria-label={tr("SSH 主机")}><Server size={17} />SSH</button>}
+        {ssh && <button className="sidebar-link ssh-navigation" onClick={ssh.open}
+          aria-label={tr(ssh.multiLocal ? "选择工作环境" : "SSH 主机")} title={tr(ssh.multiLocal ? "选择工作环境" : "SSH 主机")}>
+          {ssh.multiLocal ? <><Monitor size={17} />{tr("选择工作环境")}</> : <><Server size={17} />SSH</>}
+        </button>}
         <div className={`sidebar-browser-row ${!desktopOpen && !home && tabs.some((tab) => tab.id === active && tab.kind !== "terminal") ? "selected" : ""}`}>
           <button
             className="sidebar-link"

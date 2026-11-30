@@ -56,19 +56,21 @@ func (g *remoteGateway) setRemote(remote bool) {
 }
 
 type ClientContext struct {
-	DesktopGateway  bool                       `json:"desktop_gateway,omitempty"`
-	WindowOnly      bool                       `json:"window_only,omitempty"`
-	Candidate       *desktopCandidate          `json:"candidate,omitempty"`
-	ClientOnly      bool                       `json:"client_only"`
-	Mode            string                     `json:"mode"`
-	ClientPlatform  string                     `json:"client_platform"`
-	ConnectionID    string                     `json:"connection_id"`
-	State           remotehost.ConnectionState `json:"connection"`
-	InstanceID      string                     `json:"instance_id,omitempty"`
-	HostID          string                     `json:"host_id,omitempty"`
-	HostFingerprint string                     `json:"host_fingerprint,omitempty"`
-	ServerPlatform  string                     `json:"server_platform"`
-	Name            string                     `json:"name,omitempty"`
+	DesktopGateway    bool                       `json:"desktop_gateway,omitempty"`
+	WindowOnly        bool                       `json:"window_only,omitempty"`
+	LocalEnvironments bool                       `json:"local_environments,omitempty"`
+	Candidate         *desktopCandidate          `json:"candidate,omitempty"`
+	ClientOnly        bool                       `json:"client_only"`
+	Mode              string                     `json:"mode"`
+	ClientPlatform    string                     `json:"client_platform"`
+	ConnectionID      string                     `json:"connection_id"`
+	State             remotehost.ConnectionState `json:"connection"`
+	InstanceID        string                     `json:"instance_id,omitempty"`
+	EnvironmentID     string                     `json:"environment_id,omitempty"`
+	HostID            string                     `json:"host_id,omitempty"`
+	HostFingerprint   string                     `json:"host_fingerprint,omitempty"`
+	ServerPlatform    string                     `json:"server_platform"`
+	Name              string                     `json:"name,omitempty"`
 }
 
 func (g *remoteGateway) context() ClientContext {

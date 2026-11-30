@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -201,7 +202,34 @@ func (c *controllerClient) releaseDesktopEntry() error {
 // Inspect/stop the actual local workload before replacing the installed
 // executable. The gateway release is always scoped to client connections.
 func PrepareDesktopUpdate(fullConfig string, stop bool) (DesktopResult, error) {
-	result, err := PrepareUpdate(fullConfig, stop)
+	prepare := PrepareUpdate
+	if supportsLocalEnvironments() {
+		prepare = func(config string, stop bool) (DesktopResult, error) {
+			// An empty or locked idle profile can safely hand off without a
+			// guest stop request, which requires a signed-in account.
+			result, err := PrepareUpdate(config, false)
+			if err == nil && stop && result.Status == "stop_required" {
+				return PrepareUpdate(config, true)
+			}
+			return result, err
+		}
+		registry := localEnvironmentRegistry{defaultConfig: fullConfig}
+		environments, err := registry.list()
+		if err != nil {
+			return DesktopResult{}, err
+		}
+		for _, environment := range environments[1:] {
+			result, err := prepare(environment.ConfigPath, stop)
+			if err != nil {
+				return DesktopResult{}, fmt.Errorf("环境 %s：%w", environment.Name, err)
+			}
+			if result.Status != "prepared" {
+				result.Message = fmt.Sprintf("环境 %s：%s", environment.Name, result.Message)
+				return result, nil
+			}
+		}
+	}
+	result, err := prepare(fullConfig, stop)
 	if err != nil || result.Status != "prepared" {
 		return result, err
 	}

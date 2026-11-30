@@ -36,6 +36,7 @@ const occupied = (status) =>
   Boolean(status?.running || status?.busy || status?.live_terminals);
 const unknown = () => ({ known: false, message: "本机状态待确认" });
 const recentKey = "cage-recent-environment";
+const defaultEnvironmentID = "default";
 function recent() {
   try {
     return localStorage.getItem(recentKey) || "";
@@ -165,7 +166,9 @@ export function ClientRoot({ children }) {
 function Environment({ context, refresh, children }) {
   const tr = useTranslation();
   const gateway = Boolean(context.desktop_gateway);
+  const multiLocal = gateway && Boolean(context.local_environments);
   const local = context.mode === "local" && !context.client_only;
+  const activeEnvironmentID = local ? context.environment_id || defaultEnvironmentID : "";
   const remote = context.mode === "remote";
   const active = context.connection?.state === "connected" && remote;
   const localLost =
@@ -178,9 +181,12 @@ function Environment({ context, refresh, children }) {
   const [importSSH, setImportSSH] = useState(false);
   const [remove, setRemove] = useState(null);
   const [stop, setStop] = useState(null);
+  const [newEnvironment, setNewEnvironment] = useState(null);
   const [decision, setDecision] = useState(null);
   const [localLocked, setLocalLocked] = useState(false);
   const [localStatus, setLocalStatus] = useState(null);
+  const [localEnvironments, setLocalEnvironments] = useState([]);
+  const [localListError, setLocalListError] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [password, setPassword] = useState("");
@@ -218,7 +224,7 @@ function Environment({ context, refresh, children }) {
   const hostName = remote
     ? context.name || "远程主机"
     : local
-      ? "本机环境"
+      ? context.name || "本机环境"
       : "选择工作环境";
   const route = () => ({ connection_id: context.connection_id || "" });
   const load = useCallback(async () => {
@@ -229,6 +235,19 @@ function Environment({ context, refresh, children }) {
     );
   }, []);
   const statusSerial = useRef(0);
+  const localListSerial = useRef(0);
+  const loadLocalEnvironments = useCallback(async () => {
+    const id = ++localListSerial.current;
+    try {
+      const entries = await api("/client/local-environments");
+      if (shellPresent.current && id === localListSerial.current) {
+        setLocalEnvironments(entries);
+        setLocalListError("");
+      }
+    } catch (e) {
+      if (shellPresent.current && id === localListSerial.current) setLocalListError(e.message);
+    }
+  }, []);
   const readLocal = useCallback(async () => {
     const id = ++statusSerial.current;
     let result;
@@ -247,6 +266,8 @@ function Environment({ context, refresh, children }) {
     return () => {
       shellPresent.current = false;
       ++serial.current;
+      ++statusSerial.current;
+      ++localListSerial.current;
     };
   }, [load]);
   useEffect(() => {
@@ -254,7 +275,12 @@ function Environment({ context, refresh, children }) {
     let live = true,
       timer;
     async function poll() {
-      if (document.visibilityState !== "hidden") await readLocal();
+      if (document.visibilityState !== "hidden") {
+        await Promise.all([
+          readLocal(),
+          multiLocal && showHosts ? loadLocalEnvironments() : undefined,
+        ]);
+      }
       if (live) timer = setTimeout(poll, 4500);
     }
     poll();
@@ -262,7 +288,7 @@ function Environment({ context, refresh, children }) {
       live = false;
       clearTimeout(timer);
     };
-  }, [gateway, local, showHosts, decision, readLocal]);
+  }, [gateway, local, showHosts, decision, readLocal, multiLocal, loadLocalEnvironments]);
   useEffect(() => {
     if (!ready && !defaultLocal && !acknowledged.current && nativeAvailable()) {
       native("workbenchReady")
@@ -371,7 +397,7 @@ function Environment({ context, refresh, children }) {
   // explicitly resume a verified candidate without applying another window's choice.
   async function requestTarget(
     mode,
-    { item = null, secret = "", cancelled = false, deploy = false, controllerID = "" } = {},
+    { item = null, secret = "", cancelled = false, deploy = false, controllerID = "", environmentID = "" } = {},
   ) {
     setPassword("");
     if (!gateway) {
@@ -392,6 +418,7 @@ function Environment({ context, refresh, children }) {
       ...route(),
       mode,
       ...(item ? { host_id: item.id, passphrase: secret, deploy } : {}),
+      ...(multiLocal && mode === "local" ? { environment_id: environmentID || activeEnvironmentID || defaultEnvironmentID } : {}),
       ...(controllerID ? { local_controller_id: controllerID } : {}),
     });
     const request = ++serial.current;
@@ -486,7 +513,7 @@ function Environment({ context, refresh, children }) {
       {tr(label)}
     </button>
   );
-  const modalOpen = Boolean(form || importSSH || remove || stop || decision);
+  const modalOpen = Boolean(form || importSSH || remove || stop || decision || newEnvironment !== null);
   const decisionBusy = busy === "commit" || busy === "cancel";
   const cancelDecision = () => act("cancel", () => cancel(decision.pending));
   const unlockButton = localLocked && (
@@ -496,14 +523,15 @@ function Environment({ context, refresh, children }) {
         act("unlock-local", async () => {
           const pending = decision?.pending || candidate;
           if (pending) await cancel(pending);
+          const environmentID = stop?.id || activeEnvironmentID;
           setStop(null);
           setDecision(null);
-          if (local && !localLost) {
+          if (local && !localLost && environmentID === activeEnvironmentID) {
             location.reload();
             return;
           }
           setExpanded(true);
-          await requestTarget("local", { cancelled: true });
+          await requestTarget("local", { cancelled: true, environmentID });
         })
       }
     >
@@ -513,10 +541,12 @@ function Environment({ context, refresh, children }) {
   const access = {
     expanded: showHosts,
     open: openSidebar,
+    multiLocal,
     reconnectLocal: gateway ? () => act("local", () => requestTarget("local", { cancelled: true })) : undefined,
   };
   const showBackground =
     gateway &&
+    !multiLocal &&
     !local &&
     localStatus &&
     (!localStatus.known ||
@@ -524,7 +554,7 @@ function Environment({ context, refresh, children }) {
       localStatus.service_running);
   return (
     <Navigation.Provider value={access}>
-      {!local && !defaultLocal && <header className="client-toolbar">
+      {(!local || multiLocal) && !defaultLocal && <header className="client-toolbar">
         {local ? (
           <Computer size={16} />
         ) : remote ? (
@@ -532,16 +562,16 @@ function Environment({ context, refresh, children }) {
         ) : (
           <img className="brand-logo" src={logo} alt="" />
         )}
-        <strong>{ready ? hostName : "Cage"}</strong>
+        <strong title={ready ? hostName : undefined}>{ready ? (activeEnvironmentID === defaultEnvironmentID ? tr("默认环境") : hostName) : "Cage"}</strong>
         {ready && (
           <span className="client-toolbar-hint">
             {remote ? tr("SSH · 云端运行") : tr("当前工作环境")}
           </span>
         )}
         {ready && !showHosts && (
-          <button className="ssh-fallback" onClick={openSidebar}>
-            <Server size={15} />
-            {tr("SSH 主机")}
+          <button className="ssh-fallback" onClick={openSidebar} disabled={modalOpen || Boolean(busy) || verifying}>
+            {multiLocal ? <Computer size={15} /> : <Server size={15} />}
+            {tr(multiLocal ? "选择工作环境" : "SSH 主机")}
           </button>
         )}
       </header>}
@@ -569,7 +599,7 @@ function Environment({ context, refresh, children }) {
               disabled={Boolean(busy)}
               onClick={() => {
                 setError("");
-                setStop(localStatus);
+                setStop({ status: localStatus });
               }}
             >
               {tr("停止本机环境")}
@@ -585,12 +615,12 @@ function Environment({ context, refresh, children }) {
         {showHosts && (
           <aside
             className="workspace-sidebar ssh-sidebar"
-            aria-label={tr("SSH 主机")}
+            aria-label={tr(multiLocal ? "选择工作环境" : "SSH 主机")}
           >
             <div className="sidebar-top">
               <span className="sidebar-brand">
-                <Server size={18} />
-                {tr("SSH 主机")}
+                {multiLocal ? <Computer size={18} /> : <Server size={18} />}
+                {tr(multiLocal ? "选择工作环境" : "SSH 主机")}
               </span>
               {ready && (
                 <button
@@ -604,6 +634,46 @@ function Environment({ context, refresh, children }) {
               )}
             </div>
             <div className="ssh-sidebar-body">
+              {multiLocal && <>
+                <div className="ssh-list-heading">
+                  <span>{tr("本机环境")}</span>
+                  {!context.window_only && <button
+                    className="icon-button"
+                    aria-label={tr("新建本机环境")}
+                    title={tr("新建本机环境")}
+                    disabled={Boolean(busy) || verifying}
+                    onClick={() => { setError(""); setNewEnvironment(""); }}
+                  ><Plus size={16} /></button>}
+                </div>
+                {localListError && <p className="error-message" role="alert">{tr(localListError)}</p>}
+                {localEnvironments.map((entry) => {
+                  const { id, name, status } = entry;
+                  const connected = id === activeEnvironmentID && !localLost;
+                  const disabled = Boolean(busy) || verifying || Boolean(decision);
+                  const labelID = `local-environment-${id}`;
+                  return <section className={`ssh-host-item${connected ? " is-selected" : ""}`} key={id} aria-labelledby={labelID}>
+                    <div className={`ssh-host-row${connected ? " selected" : ""}`} aria-current={connected || undefined}>
+                      <Computer size={15} aria-hidden="true" />
+                      <span><strong id={labelID}>{id === defaultEnvironmentID ? tr(name) : name}</strong><small>{localSummary(status)}</small></span>
+                      {connected && <Check size={15} aria-label={tr("当前工作环境")} />}
+                    </div>
+                    <div className="remote-button-row local-environment-actions">
+                      {!connected && <button type="button"
+                        disabled={disabled || (status.known && !status.available && !status.service_running) || (context.window_only && !status.controller_id)}
+                        onClick={() => act("local", () => requestTarget("local", {
+                          environmentID: id,
+                          controllerID: context.window_only ? status.controller_id : "",
+                        }))}>
+                        {tr("进入本机工作台")}
+                      </button>}
+                      {status.known && status.controller_id && (occupied(status) || status.service_running) &&
+                        <button type="button" disabled={disabled} onClick={() => { setError(""); setStop(entry); }}>
+                          {tr("停止本机环境")}
+                        </button>}
+                    </div>
+                  </section>;
+                })}
+              </>}
               <div className="ssh-list-heading">
                 <span>{tr("已保存的主机")}</span>
                 <button
@@ -725,7 +795,7 @@ function Environment({ context, refresh, children }) {
                   </button>
                 </div>
               )}
-              {!context.client_only && (!local || localLost) && (
+              {!multiLocal && !context.client_only && (!local || localLost) && (
                 <div className="ssh-local-action">
                   {localButton("进入本机工作台")}
                 </div>
@@ -733,7 +803,7 @@ function Environment({ context, refresh, children }) {
               {!context.client_only && local && (
                 <p className="ssh-help">{tr("云端连接就绪后再切换工作台。")}</p>
               )}
-              {error && !decision && !stop && !remove && (
+              {error && !decision && !stop && !remove && newEnvironment === null && (
                 <p className="error-message" role="alert">
                   {tr(error)}
                 </p>
@@ -829,8 +899,8 @@ function Environment({ context, refresh, children }) {
                   localButton(windowOnlyChooser ? "进入本机工作台" : "重新连接本机")}
                 {!showHosts && (
                   <button disabled={Boolean(busy)} onClick={openSidebar}>
-                    <Server size={16} />
-                    {tr("连接 SSH 主机")}
+                    {multiLocal ? <Computer size={16} /> : <Server size={16} />}
+                    {tr(multiLocal ? "选择工作环境" : "连接 SSH 主机")}
                   </button>
                 )}
               </div>
@@ -856,6 +926,29 @@ function Environment({ context, refresh, children }) {
           </main>
         )}
       </div>
+      {newEnvironment !== null && (
+        <Modal title="新建本机环境" onClose={busy ? undefined : () => setNewEnvironment(null)} footer={<>
+          <button type="button" disabled={Boolean(busy)} onClick={() => setNewEnvironment(null)}>{tr("取消")}</button>
+          <button type="submit" form="local-environment-form" className="primary" disabled={Boolean(busy) || !newEnvironment.trim()}>{tr("添加")}</button>
+        </>}>
+          <form className="remote-host-form" id="local-environment-form" onSubmit={(event) => {
+            event.preventDefault();
+            const name = newEnvironment.trim();
+            if (!name) return;
+            void act("create-local", async () => {
+              const entry = await api("/client/local-environments", { ...route(), name });
+              ++localListSerial.current;
+              setLocalEnvironments((previous) => [...previous.filter((item) => item.id !== entry.id), entry]);
+              setNewEnvironment(null);
+              await loadLocalEnvironments();
+            });
+          }}>
+            <label>{tr("名称")}<input autoFocus required maxLength={160} value={newEnvironment}
+              disabled={Boolean(busy)} onChange={(event) => setNewEnvironment(event.target.value)} /></label>
+            {error && <p className="error-message" role="alert">{tr(error)}</p>}
+          </form>
+        </Modal>
+      )}
       {form && (
         <HostForm
           initial={form.host}
@@ -994,12 +1087,19 @@ function Environment({ context, refresh, children }) {
                 disabled={Boolean(busy)}
                 onClick={() =>
                   act("stop", async () => {
-                    await api("/client/local-stop", {
+                    const next = await api("/client/local-stop", {
                       ...route(),
-                      local_controller_id: stop.controller_id,
+                      ...(stop.id ? { environment_id: stop.id } : {}),
+                      local_controller_id: stop.status.controller_id,
                     });
-                    await readLocal();
+                    if (next.connection_id && next.connection_id !== context.connection_id) {
+                      sessionStorage.setItem("cage-disconnected-generation", next.connection_id);
+                      setStayInSSH(true);
+                    }
                     setStop(null);
+                    await refresh();
+                    if (multiLocal) await loadLocalEnvironments();
+                    else await readLocal();
                   })
                 }
               >
@@ -1010,7 +1110,8 @@ function Environment({ context, refresh, children }) {
         >
           <div className="ssh-dialog-body">
             <p>
-              {localSummary(stop)}
+              {stop.name && <strong>{stop.id === defaultEnvironmentID ? tr(stop.name) : stop.name} · </strong>}
+              {localSummary(stop.status)}
               {tr("。停止将结束本机终端任务并释放资源，未保存的内容可能丢失。云端任务继续运行。")}
             </p>
             {busy === "stop" && <p role="status">{tr("正在停止本机环境…")}</p>}

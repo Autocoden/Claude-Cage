@@ -254,6 +254,12 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 			return err
 		}
 		s.remote = newDesktopGateway(profile, NewDesktopLocalController(fullConfigPath, exe))
+		if supportsLocalEnvironments() && !s.remote.desktop.windowOnly {
+			s.remote.desktop.localEnvironments = &localEnvironmentRegistry{defaultConfig: fullConfigPath}
+			s.remote.desktop.newLocalController = func(config string) DesktopLocalController {
+				return NewDesktopLocalController(config, exe)
+			}
+		}
 	} else {
 		s.remote = newRemoteGateway(profile)
 		s.remote.clientOnly = clientOnly

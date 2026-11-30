@@ -25,12 +25,14 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/limayaml"
 	"github.com/lima-vm/lima/v2/pkg/portfwd"
 	"github.com/lima-vm/lima/v2/pkg/registry"
+	"github.com/lima-vm/lima/v2/pkg/yqutil"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/durable"
 	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/limaembed"
 	"github.com/sylvinus/agent-vm/internal/paths"
+	"go.yaml.in/yaml/v3"
 )
 
 func newTestLima(t *testing.T) *Lima {
@@ -383,6 +385,30 @@ func TestLimaEphemeralPorts(t *testing.T) {
 	l.Start(ctx, "p-12345678", io.Discard)
 	if after, _ := os.ReadFile(y); string(after) != string(before) || strings.Count(string(after), "ignore: true") != 4 {
 		t.Errorf("rewritten:\n%s", after)
+	}
+}
+
+func TestLimaWindowsWorkloadKeepsDesktopPortsInsideGuest(t *testing.T) {
+	settings := Settings{noEphemeralPorts: true, noHostDesktopPorts: true}
+	changes, err := exprs(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("portForwards:\n- guestPort: 15900\n  hostPort: 15900\n- guestPort: 40000\n  hostPort: 40001\n")
+	for range 2 {
+		data, err = yqutil.EvaluateExpression(t.Context(), yqutil.Join(changes), data)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var config limatype.LimaYAML
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		t.Fatal(err)
+	}
+	forwards := config.PortForwards
+	if len(forwards) != 8 || !forwards[0].Ignore || forwards[0].GuestPortRange != [2]int{18500, 18500} ||
+		!forwards[1].Ignore || forwards[1].GuestPortRange != [2]int{15900, 15900} || forwards[3].HostPort != 40001 {
+		t.Fatalf("desktop ports were not isolated: %+v", forwards)
 	}
 }
 

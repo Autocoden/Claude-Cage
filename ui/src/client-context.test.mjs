@@ -164,6 +164,20 @@ test("stream URLs carry the generation while layout follows the persistent insta
   assert.notEqual(clientStorageKey("cage-tab-layout"), key);
 });
 
+test("local layout stays with the selected environment across connections", (t) => {
+  environment(t);
+  const key = "cage-tab-layout";
+  assert.equal(clientStorageKey(key, { mode: "local" }), key);
+  assert.equal(clientStorageKey(key, { mode: "local", environment_id: "default" }), key);
+  setClientContext({ mode: "local", environment_id: "b", connection_id: "b1" });
+  const secondary = clientStorageKey(key);
+  assert.notEqual(secondary, key);
+  setClientContext({ mode: "local", environment_id: "b", connection_id: "b2" });
+  assert.equal(clientStorageKey(key), secondary);
+  setClientContext({ mode: "local", environment_id: "c", connection_id: "c1" });
+  assert.notEqual(clientStorageKey(key), secondary);
+});
+
 test("remote keyboard defaults follow the client and a saved choice does not alter server settings", (t) => {
   environment(t);
   const previous = globalThis.localStorage;

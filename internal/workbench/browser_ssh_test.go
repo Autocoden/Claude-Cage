@@ -71,7 +71,7 @@ func TestBrowserUsesInstanceSSHWithHostPortOccupied(t *testing.T) {
 						Origin     string
 						OriginPort uint32
 					}
-					if incoming.ChannelType() != "direct-tcpip" || ssh.Unmarshal(incoming.ExtraData(), &target) != nil || target.Host != "127.0.0.1" || target.Port != 18500 {
+					if incoming.ChannelType() != "direct-tcpip" || ssh.Unmarshal(incoming.ExtraData(), &target) != nil || target.Host != "127.0.0.1" || target.Port != 18500 && target.Port != 15900 {
 						_ = incoming.Reject(ssh.Prohibited, "unexpected destination")
 						continue
 					}
@@ -80,6 +80,12 @@ func TestBrowserUsesInstanceSSHWithHostPortOccupied(t *testing.T) {
 						return
 					}
 					go ssh.DiscardRequests(requests)
+					if target.Port == 15900 {
+						_, _ = io.WriteString(channel, "RFB 003.008\n")
+						_, _ = io.Copy(io.Discard, channel)
+						_ = channel.Close()
+						continue
+					}
 					remote, err := net.Dial("tcp", guest.Listener.Addr().String())
 					if err != nil {
 						channel.Close()
@@ -110,11 +116,22 @@ func TestBrowserUsesInstanceSSHWithHostPortOccupied(t *testing.T) {
 	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return dial(ctx, network, unrelated.Listener.Addr().String())
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	data, err := client.request(ctx, "isolated-test-token", http.MethodGet, "/tabs", nil)
 	if err != nil || string(data) != `{"ok":true}` || connections.Load() == 0 || leaked.Load() {
 		t.Fatalf("browser did not use instance SSH: data=%q err=%v SSH=%d host-port-contacted=%t", data, err, connections.Load(), leaked.Load())
+	}
+	viewCtx, cancelView := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancelView()
+	view, err := s.dialGuestTCP(viewCtx, viewCtx, "127.0.0.1:15900")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer view.Close()
+	greeting := make([]byte, len("RFB 003.008\n"))
+	if _, err = io.ReadFull(view, greeting); err != nil || string(greeting) != "RFB 003.008\n" {
+		t.Fatalf("VNC did not use instance SSH: greeting=%q err=%v", greeting, err)
 	}
 	body, err := client.events(ctx, "isolated-test-token")
 	if err != nil {

@@ -10,11 +10,15 @@ import (
 // Browser control goes through this instance's authenticated SSH connection.
 // It never relies on a host port that another application or VM can occupy.
 func (s *Server) dialGuestBrowser(ctx context.Context, lifetime context.Context) (net.Conn, error) {
+	return s.dialGuestTCP(ctx, lifetime, "127.0.0.1:18500")
+}
+
+func (s *Server) dialGuestTCP(ctx, lifetime context.Context, address string) (net.Conn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	processContext, cancel := context.WithCancel(lifetime)
-	cmd := s.sshCommand(processContext, "-T", "-W", "127.0.0.1:18500", s.sshTarget())
+	cmd := s.sshCommand(processContext, "-T", "-W", address, s.sshTarget())
 	input, err := cmd.StdinPipe()
 	if err != nil {
 		cancel()
@@ -27,7 +31,7 @@ func (s *Server) dialGuestBrowser(ctx context.Context, lifetime context.Context)
 		return nil, err
 	}
 	local, remote := net.Pipe()
-	conn := &browserSSHConnection{Conn: local, cancel: cancel}
+	conn := &guestSSHConnection{Conn: local, cancel: cancel}
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	if err := cmd.Start(); err != nil {
@@ -57,13 +61,13 @@ func (s *Server) dialGuestBrowser(ctx context.Context, lifetime context.Context)
 	return conn, nil
 }
 
-type browserSSHConnection struct {
+type guestSSHConnection struct {
 	net.Conn
 	cancel context.CancelFunc
 	once   sync.Once
 }
 
-func (c *browserSSHConnection) Close() error {
+func (c *guestSSHConnection) Close() error {
 	c.once.Do(c.cancel)
 	return c.Conn.Close()
 }

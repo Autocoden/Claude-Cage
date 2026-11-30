@@ -164,6 +164,118 @@ func TestDesktopCandidateFailurePreservesLiveViewAndStaleLocalIDs(t *testing.T) 
 	}
 }
 
+func TestDesktopLocalEnvironmentsSwitchAndStopIndependently(t *testing.T) {
+	s, a := gatewayFixture(t)
+	_, b := gatewayFixture(t)
+	d := s.remote.desktop
+	d.localEnvironments = &localEnvironmentRegistry{defaultConfig: filepath.Join(s.profile, "config.json")}
+	d.newLocalController = func(config string) DesktopLocalController {
+		if config == d.localEnvironments.defaultConfig || !filepath.IsAbs(config) {
+			t.Fatalf("new local controller has invalid target %q", config)
+		}
+		return b
+	}
+	a.status = DesktopLocalStatus{Known: true, Available: true, ServiceRunning: true, Running: true, LiveTerminals: 1, ControllerID: "controller-a"}
+	b.status = DesktopLocalStatus{Known: true, Available: true, ServiceRunning: true, Running: true, ControllerID: "controller-b"}
+	stopped := 0
+	a.release = func(status DesktopLocalStatus, stop bool) error {
+		if !stop || status.ControllerID != a.status.ControllerID {
+			t.Fatalf("incorrect stop: %+v, %v", status, stop)
+		}
+		stopped++
+		a.status = DesktopLocalStatus{Known: true, Available: true}
+		return nil
+	}
+
+	post := func(path string, input any) *httptest.ResponseRecorder {
+		t.Helper()
+		data, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodPost, s.origin+path, strings.NewReader(string(data)))
+		r.Header.Set("Origin", s.origin)
+		r.Header.Set("Content-Type", "application/json")
+		r.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.session})
+		w := httptest.NewRecorder()
+		s.handler().ServeHTTP(w, r)
+		return w
+	}
+
+	first := chooseLocal(t, d, d.context().ConnectionID)
+	if view := d.context(); !view.LocalEnvironments || view.EnvironmentID != defaultLocalEnvironmentID {
+		t.Fatalf("missing default environment context: %+v", view)
+	}
+	path := "/api/client/local-environments"
+	if w := post(path, map[string]string{"connection_id": "stale", "name": "环境 B"}); w.Code != http.StatusConflict {
+		t.Fatalf("stale environment creation was not rejected: %d %s", w.Code, w.Body.String())
+	}
+	w := post(path, map[string]string{"connection_id": first, "name": "环境 B"})
+	var created localEnvironmentView
+	if w.Code != http.StatusCreated || json.Unmarshal(w.Body.Bytes(), &created) != nil || created.ID == "" || created.Name != "环境 B" {
+		t.Fatalf("environment creation failed: %d %s", w.Code, w.Body.String())
+	}
+	w = gatewayRequest(s, path, first)
+	var listed []localEnvironmentView
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &listed) != nil || len(listed) != 2 || listed[0].Status.ControllerID != a.status.ControllerID || listed[1].ID != created.ID || listed[1].Status.ControllerID != b.status.ControllerID {
+		t.Fatalf("cannot distinguish environment statuses: %d %s", w.Code, w.Body.String())
+	}
+
+	request := switchRequest{ConnectionID: first, Mode: "local", EnvironmentID: created.ID, LocalControllerID: a.status.ControllerID}
+	failed, err := d.prepare(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidateState(t, d, "failed")
+	decision := switchRequest{ConnectionID: first, CandidateID: failed.ID}
+	if err := d.commit(context.Background(), decision); err == nil || d.context().ConnectionID != first {
+		t.Fatal("failed candidate displaced the current environment")
+	}
+	if err := d.cancelCandidate(decision); err != nil {
+		t.Fatal(err)
+	}
+	request.LocalControllerID = b.status.ControllerID
+	next, err := d.prepare(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if candidate := candidateState(t, d, "connected"); candidate.EnvironmentID != created.ID {
+		t.Fatalf("incorrect candidate identity: %+v", candidate)
+	}
+	if err := d.commit(context.Background(), switchRequest{ConnectionID: first, CandidateID: next.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if view := d.context(); view.ConnectionID != next.ID || view.EnvironmentID != created.ID || view.Name != "环境 B" || a.suspended.Load() != 0 {
+		t.Fatalf("switch did not retain A in the background: %+v", view)
+	}
+	if w := gatewayRequest(s, "/api/status", first); w.Code != http.StatusConflict {
+		t.Fatalf("stale view could reach the new controller: %d", w.Code)
+	}
+	for _, query := range []string{"", "?environment_id=" + created.ID} {
+		w = gatewayRequest(s, "/api/client/local-status"+query, next.ID)
+		var status DesktopLocalStatus
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &status) != nil || status.ControllerID != b.status.ControllerID {
+			t.Fatalf("wrong local status %s: %d %s", query, w.Code, w.Body.String())
+		}
+	}
+	stop := switchRequest{EnvironmentID: defaultLocalEnvironmentID, ConnectionID: first, LocalControllerID: a.status.ControllerID}
+	if w := post("/api/client/local-stop", stop); w.Code != http.StatusConflict || stopped != 0 {
+		t.Fatalf("stale stop reached a controller: %d %s", w.Code, w.Body.String())
+	}
+	stop.ConnectionID = next.ID
+	wrongController := stop
+	wrongController.LocalControllerID = b.status.ControllerID
+	if w := post("/api/client/local-stop", wrongController); w.Code != http.StatusConflict || stopped != 0 {
+		t.Fatalf("a controller identity was accepted for a different environment: %d %s", w.Code, w.Body.String())
+	}
+	if w := post("/api/client/local-stop", stop); w.Code != http.StatusOK || stopped != 1 || d.context().ConnectionID != next.ID {
+		t.Fatalf("A did not stop independently: %d %s", w.Code, w.Body.String())
+	}
+	if w := gatewayRequest(s, "/api/status", next.ID); w.Code != http.StatusOK || b.commands.Load() != 1 || a.commands.Load() != 0 {
+		t.Fatalf("wrong request routing after stop: %d, A = %d, B = %d", w.Code, a.commands.Load(), b.commands.Load())
+	}
+}
+
 func TestDesktopRemoteCommitRequiresDecisionBeforeReleasingObservedLocal(t *testing.T) {
 	s, f := gatewayFixture(t)
 	d := s.remote.desktop

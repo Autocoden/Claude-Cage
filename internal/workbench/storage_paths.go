@@ -15,6 +15,15 @@ func (s *Server) validateStoragePlacement(directory string) error {
 	if err != nil {
 		return err
 	}
+	peers, err := localEnvironmentPeerDirectories(s.profile)
+	if err != nil {
+		return err
+	}
+	for _, dir := range peers {
+		if cage.StoragePathsOverlap(dir, target) {
+			return errors.New("环境存储目录与另一个 Cage 环境的数据重叠")
+		}
+	}
 	projects, err := s.projectPaths()
 	if err != nil {
 		return err
@@ -35,6 +44,15 @@ func (s *Server) validateStoragePlacement(directory string) error {
 // can be reached through a Windows junction even if its saved path looks
 // unrelated to the requested project.
 func privateProjectDirectories(profile string) ([]string, error) {
+	directories, err := profilePrivateProjectDirectories(profile)
+	if err != nil {
+		return nil, err
+	}
+	peers, err := localEnvironmentPeerDirectories(profile)
+	return append(directories, peers...), err
+}
+
+func profilePrivateProjectDirectories(profile string) ([]string, error) {
 	directories, err := cage.StoragePrivatePaths(profile)
 	if err != nil {
 		return nil, err
@@ -56,6 +74,63 @@ func privateProjectDirectories(profile string) ([]string, error) {
 	return directories, nil
 }
 
+func localEnvironmentPeerDirectories(profile string) ([]string, error) {
+	registry, managed := localEnvironmentRegistryForProfile(profile)
+	environments, err := registry.list()
+	if err != nil {
+		return nil, err
+	}
+	if len(environments) == 1 && !managed {
+		return nil, nil
+	}
+	var directories []string
+	for _, environment := range environments {
+		peer := filepath.Dir(environment.ConfigPath)
+		if paths.Equal(peer, profile) {
+			continue
+		}
+		private, err := profilePrivateProjectDirectories(peer)
+		if err != nil {
+			return nil, err
+		}
+		transfer := cage.DefaultEnvironmentDir(peer)
+		physical, err := cage.StoragePhysicalPath(transfer)
+		if err != nil {
+			return nil, err
+		}
+		directories = append(directories, private...)
+		directories = append(directories, transfer, physical)
+	}
+	return directories, nil
+}
+
+func validateLocalEnvironmentTransferGrant(root, profile string) error {
+	base, managed := cage.ManagedEnvironmentBase(profile)
+	transfer := cage.ManagedEnvironmentTransferRoot(base)
+	if _, err := os.Lstat(transfer); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	physical, err := cage.StoragePhysicalPath(transfer)
+	if err != nil {
+		return err
+	}
+	if cage.StoragePathsOverlap(root, transfer) || cage.StoragePathsOverlap(root, physical) {
+		if managed {
+			own, err := cage.StoragePhysicalPath(cage.DefaultEnvironmentDir(profile))
+			if err != nil {
+				return err
+			}
+			if cage.StorageContains(own, root) {
+				return nil
+			}
+		}
+		return errors.New("不能共享其他 Cage 环境的传输目录或其上级目录")
+	}
+	return nil
+}
+
 func validateHostProjectData(root, profile string) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -64,7 +139,7 @@ func validateHostProjectData(root, profile string) error {
 	defaultProfile := filepath.Join(home, ".claude-cage")
 	// Independent profiles also protect disks and backups of the default workload.
 	if !paths.Equal(profile, defaultProfile) {
-		private, err := privateProjectDirectories(defaultProfile)
+		private, err := profilePrivateProjectDirectories(defaultProfile)
 		if err != nil {
 			return err
 		}
@@ -73,6 +148,9 @@ func validateHostProjectData(root, profile string) error {
 				return errors.New("Cage 配置、环境存储及备份不能共享")
 			}
 		}
+	}
+	if err := validateLocalEnvironmentTransferGrant(root, profile); err != nil {
+		return err
 	}
 	refs := mounts.Refs(paths.Host(home), "", paths.Host(defaultProfile))
 	if _, unsafe := mounts.UnsafeLocation(paths.Host(root), refs); unsafe {

@@ -79,8 +79,12 @@ func (d *desktopGateway) trustedLogin(w http.ResponseWriter, r *http.Request) {
 	d.change.Lock()
 	defer d.change.Unlock()
 	session, remote, err := d.acquire(in.ConnectionID)
-	local, ok := d.local.(*desktopLocal)
-	if err != nil || remote || !ok {
+	if err != nil || remote {
+		http.Error(w, "请返回当前本机工作台", 409)
+		return
+	}
+	local, ok := d.active.local.(*desktopLocal)
+	if !ok {
 		http.Error(w, "请返回当前本机工作台", 409)
 		return
 	}

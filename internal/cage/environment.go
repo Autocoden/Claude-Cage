@@ -5,11 +5,29 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/vmname"
 )
+
+const ManagedEnvironmentDirectory = "cage-env"
+
+var managedEnvironmentID = regexp.MustCompile(`^[0-9a-f]{10}$`)
+
+func IsManagedEnvironmentID(id string) bool { return managedEnvironmentID.MatchString(id) }
+
+func ManagedEnvironmentTransferRoot(base string) string { return base + "-env-downloads" }
+
+// ManagedEnvironmentBase identifies a profile in a desktop-managed registry.
+func ManagedEnvironmentBase(profile string) (string, bool) {
+	parent := filepath.Dir(profile)
+	if paths.Equal(filepath.Base(parent), ManagedEnvironmentDirectory) && IsManagedEnvironmentID(filepath.Base(profile)) {
+		return filepath.Dir(parent), true
+	}
+	return profile, false
+}
 
 type EnvironmentRecord struct {
 	Directory         string `json:"directory"`
@@ -36,7 +54,10 @@ func LoadEnvironmentRecord(profile string) (EnvironmentRecord, error) {
 // including independent profiles stored below that profile's directory.
 func DefaultEnvironmentDir(profile string) string {
 	path := filepath.Clean(profile) + "-downloads"
-	if home, err := os.UserHomeDir(); err == nil {
+	if base, managed := ManagedEnvironmentBase(profile); managed {
+		// Do not put an instance's files under the default guest's transfer mount.
+		return filepath.Join(ManagedEnvironmentTransferRoot(base), filepath.Base(profile))
+	} else if home, err := os.UserHomeDir(); err == nil {
 		defaultProfile := filepath.Join(home, ".claude-cage")
 		if !paths.Equal(profile, defaultProfile) && StorageContains(defaultProfile, profile) {
 			if relative, err := filepath.Rel(defaultProfile, profile); err == nil {

@@ -134,6 +134,14 @@ func BrowserFileForConnection(configPath, connectionID, action, id, destination 
 	profile := filepath.Dir(configPath)
 	if connection.DesktopGateway && connection.Mode == "local" {
 		profile = filepath.Dir(profile)
+		if connection.EnvironmentID != "" && connection.EnvironmentID != defaultLocalEnvironmentID {
+			registry, _ := localEnvironmentRegistryForProfile(profile)
+			environment, err := registry.get(connection.EnvironmentID)
+			if err != nil {
+				return result, err
+			}
+			profile = filepath.Dir(environment.ConfigPath)
+		}
 	}
 	saveProfile, err := clientDownloadProfile(profile, connection)
 	if err != nil {

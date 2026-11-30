@@ -649,6 +649,14 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 	if err != nil {
 		return err
 	}
+	var releaseProxyPorts func()
+	if supportsLocalEnvironments() && p.Port != previous.Port {
+		releaseProxyPorts, err = reserveLocalProxyPortChange(ctx, s.profile, previous.Port, p.Port)
+		if err != nil {
+			return err
+		}
+		defer releaseProxyPorts()
+	}
 	s.setMessage("正在验证节点配置…")
 	// The core resolves with the same endpoints as guest DNS and the DNS check.
 	p.GuestDNS, p.BootstrapDNS = old.DNSEndpoints(), old.BootstrapEndpoints()
@@ -694,6 +702,9 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 		return err
 	}
 	committed = true
+	if releaseProxyPorts != nil {
+		releaseProxyPorts()
+	}
 	s.jobs.execution().settingsSaved()
 	if resumeVersion != nil {
 		if err := s.resumeNetworkIntentAt(*resumeVersion); err != nil {

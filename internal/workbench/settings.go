@@ -117,7 +117,14 @@ func (s *Server) prepareEnvironment() error {
 		}
 		path = cage.DefaultEnvironmentDir(s.profile)
 	}
-	if err := os.MkdirAll(path, 0700); err != nil {
+	if base, managed := cage.ManagedEnvironmentBase(s.profile); managed {
+		if err := host.EnsurePrivateDir(cage.ManagedEnvironmentTransferRoot(base)); err != nil {
+			return err
+		}
+		if err := host.EnsurePrivateDir(path); err != nil {
+			return err
+		}
+	} else if err := os.MkdirAll(path, 0700); err != nil {
 		return err
 	}
 	path, err = validateWorkspace(path, s.profile)

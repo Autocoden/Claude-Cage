@@ -35,9 +35,13 @@ export function runtimeSocketURL(path, context = current) {
 }
 
 export function clientStorageKey(key, context = current) {
-  return context.mode === "remote"
-    ? `${key}:remote:${context.instance_id || context.host_id || "disconnected"}`
-    : key;
+  if (context.mode === "remote") {
+    return `${key}:remote:${context.instance_id || context.host_id || "disconnected"}`;
+  }
+  if (context.mode === "local" && context.environment_id && context.environment_id !== "default") {
+    return `${key}:local:${context.environment_id}`;
+  }
+  return key;
 }
 
 export function clientKeyboard(serverKeyboard, context = current) {

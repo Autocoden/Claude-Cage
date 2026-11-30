@@ -26,6 +26,7 @@ import (
 const Group = "CAGE"
 const MaxImport = 8 << 20
 const maxStoreSize = 32 << 20
+const defaultPort = 17896
 
 type Node struct {
 	ID     string         `json:"id"`
@@ -162,7 +163,7 @@ func readStore(profile string) (b []byte, missing bool, err error) {
 func parseStore(b []byte, missing bool) (Store, error) {
 	var s Store
 	if missing {
-		return Store{Version: 1, Port: 17896, Auth: Token(), Sources: []Source{}}, nil
+		return Store{Version: 1, Port: defaultPort, Auth: Token(), Sources: []Source{}}, nil
 	}
 	if len(b) > maxStoreSize || json.Unmarshal(b, &s) != nil || s.Version != 1 || s.Port < 1024 || s.Port > 65535 || len(s.Auth) != 48 {
 		return s, errors.New("Cage 代理配置无效，请恢复私有配置备份")

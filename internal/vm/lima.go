@@ -313,6 +313,13 @@ func exprs(s Settings) ([]string, error) {
 			e = append(e, fmt.Sprintf(`.portForwards = ((.portForwards // []) | map(select(((.guestPortRange // []) | join("-")) != "%d-%d"))) + [{"guestIP": "0.0.0.0", "guestIPMustBeZero": false, "guestPortRange": [%d, %d], "proto": "any", "ignore": true}]`, ports[0], ports[1], ports[0], ports[1]))
 		}
 	}
+	if s.noHostDesktopPorts {
+		// The Windows workbench reaches both services over the instance's own
+		// SSH connection. These rules precede user forwards and Lima defaults.
+		for _, port := range []int{15900, 18500} {
+			e = append(e, fmt.Sprintf(`.portForwards = [{"guestIP": "0.0.0.0", "guestIPMustBeZero": false, "guestPortRange": [%d, %d], "proto": "any", "ignore": true}] + ((.portForwards // []) | map(select(((.guestPortRange // []) | join("-")) != "%d-%d")))`, port, port, port, port))
+		}
+	}
 	if s.MountType != nil {
 		if *s.MountType == "" {
 			e = append(e, "del(.mountType)")
@@ -760,6 +767,7 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 	// it is there already.
 	settings := Settings{noEphemeralPorts: true}
 	if configPath := os.Getenv(cage.ConfigEnv); configPath != "" {
+		settings.noHostDesktopPorts = runtime.GOOS == "windows"
 		allocation, loadErr := cage.LoadResourceAllocation(configPath)
 		if loadErr != nil {
 			return loadErr

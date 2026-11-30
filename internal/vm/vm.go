@@ -93,6 +93,8 @@ type Settings struct {
 
 	// noEphemeralPorts: see ephemeralPorts.
 	noEphemeralPorts bool
+	// Cages connected over instance SSH do not need host-side desktop ports.
+	noHostDesktopPorts bool
 }
 
 // ephemeralPorts is the guest kernel's range for the ports a program gets

@@ -2,14 +2,15 @@ package workbench
 
 import (
 	"context"
-	"github.com/gorilla/websocket"
 	"io"
 	"net"
 	"net/http"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/sylvinus/agent-vm/internal/containerenv"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
 )
@@ -28,6 +29,15 @@ func (s *Server) vnc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	if runtime.GOOS == "windows" && !containerenv.Configured(s.profile) {
+		remote, err := s.dialGuestTCP(r.Context(), r.Context(), "127.0.0.1:15900")
+		if err != nil {
+			http.Error(w, "画面连接暂时不可用", http.StatusBadGateway)
+			return
+		}
+		s.streamVNC(w, r, remote, remote, func() { _ = remote.Close() })
+		return
+	}
 	address := "127.0.0.1:15900"
 	if containerenv.Configured(s.profile) {
 		environment, err := containerenv.Load(s.profile)

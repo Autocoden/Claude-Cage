@@ -240,9 +240,9 @@ func TestTrustedLocalDesktopEntryAndWorkload(t *testing.T) {
 	}
 	defer session.Close()
 	gateway := testServer(t)
-	gateway.remote = newDesktopGateway(gateway.profile, local)
+	gateway.remote = newDesktopGateway(gateway.profile, &desktopLocal{profile: t.TempDir()})
 	d := gateway.remote.desktop
-	d.active = &desktopTarget{id: d.generation, mode: "local", ctx: life, session: session}
+	d.active = &desktopTarget{id: d.generation, mode: "local", local: local, ctx: life, session: session}
 	body, _ := json.Marshal(trustedLoginRequest{Action: "create", ConnectionID: d.generation})
 	w := request(gateway, "POST", "/api/client/trusted-login", gateway.origin, string(body), true)
 	if w.Code != http.StatusConflict || workload.account.view().Exists {
