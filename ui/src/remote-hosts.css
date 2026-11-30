@@ -5,6 +5,37 @@
 .client-toolbar .brand-logo { height:18px; width:18px; }
 .client-toolbar-hint, .local-background span { color:var(--muted); }
 .client-toolbar .ssh-fallback, .local-background button { margin-left:auto; }
+.client-toolbar > svg, .client-toolbar .ssh-fallback { flex:none; }
+.client-environment-switcher {
+  display:inline-flex;
+  align-items:center;
+  gap:2px;
+  max-width:100%;
+  min-width:0;
+  padding:2px;
+  border:1px solid var(--line);
+  border-radius:8px;
+}
+.client-environment-switcher > .client-environment-option {
+  display:inline-flex;
+  align-items:center;
+  justify-content:flex-start;
+  gap:6px;
+  min-width:0;
+  max-inline-size:clamp(7rem, 28vw, 16rem);
+  min-height:26px;
+  padding:3px 9px;
+  border:0;
+  border-radius:5px;
+  background:transparent;
+  color:var(--ink);
+  font:inherit;
+}
+.client-environment-option > svg { flex:none; }
+.client-environment-option > span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.client-environment-switcher > [aria-current] { background:var(--selected); color:var(--strong); font-weight:600; }
+.client-environment-switcher > button:hover:not(:disabled) { background:var(--paper); }
+.client-environment-switcher > button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .client-shell:has(.ssh-navigation) .ssh-fallback { display:none; }
 .local-background { background:var(--selected); min-height:38px; }
 .local-background span { margin-left:8px; }

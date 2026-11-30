@@ -34,6 +34,8 @@ const identity = (context) =>
   `${context.mode}:${context.connection_id || "disconnected"}`;
 const occupied = (status) =>
   Boolean(status?.running || status?.busy || status?.live_terminals);
+const canAttachRunning = (status) =>
+  Boolean(status?.known && status.running && status.service_running && status.controller_id);
 const unknown = () => ({ known: false, message: "本机状态待确认" });
 const recentKey = "cage-recent-environment";
 const defaultEnvironmentID = "default";
@@ -187,6 +189,7 @@ function Environment({ context, refresh, children }) {
   const [localStatus, setLocalStatus] = useState(null);
   const [localEnvironments, setLocalEnvironments] = useState([]);
   const [localListError, setLocalListError] = useState("");
+  const [quickSwitchError, setQuickSwitchError] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [password, setPassword] = useState("");
@@ -205,6 +208,11 @@ function Environment({ context, refresh, children }) {
   const existingLocal = localStatus?.known && localStatus.service_running && localStatus.controller_id;
   const defaultLocal = mayEnterLocal && (!context.window_only || (windowOnlyChooser && !context.candidate && existingLocal));
   const showHosts = expanded || (!ready && !defaultLocal && !windowOnlyChooser);
+  const watchLocalStatus = gateway && (!local || showHosts || Boolean(decision));
+  const watchLocalEnvironments = multiLocal && (showHosts || (local && !localLost));
+  const runningEnvironments = localEnvironments.filter(({ status }) => canAttachRunning(status));
+  const showQuickSwitch = multiLocal && local && !localLost && !showHosts && !localListError &&
+    runningEnvironments.length === 2 && runningEnvironments.some(({ id }) => id === activeEnvironmentID);
   const candidate = gateway ? context.candidate : null;
   const verifying = candidate?.connection?.state === "connecting";
   const connection =
@@ -271,24 +279,31 @@ function Environment({ context, refresh, children }) {
     };
   }, [load]);
   useEffect(() => {
-    if (!gateway || (local && !showHosts && !decision)) return;
-    let live = true,
+    if (!watchLocalStatus && !watchLocalEnvironments) return;
+    let live = true, polling = false,
       timer;
     async function poll() {
-      if (document.visibilityState !== "hidden") {
-        await Promise.all([
-          readLocal(),
-          multiLocal && showHosts ? loadLocalEnvironments() : undefined,
-        ]);
-      }
+      if (!live || polling) return;
+      clearTimeout(timer);
+      polling = true;
+      await Promise.all([
+        watchLocalStatus && document.visibilityState !== "hidden" ? readLocal() : undefined,
+        watchLocalEnvironments && !windowHidden() ? loadLocalEnvironments() : undefined,
+      ]);
+      polling = false;
       if (live) timer = setTimeout(poll, 4500);
     }
+    const shown = () => { if (!windowHidden()) void poll(); };
+    document.addEventListener("visibilitychange", shown);
+    window.addEventListener("cage-window-visibility", shown);
     poll();
     return () => {
       live = false;
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", shown);
+      window.removeEventListener("cage-window-visibility", shown);
     };
-  }, [gateway, local, showHosts, decision, readLocal, multiLocal, loadLocalEnvironments]);
+  }, [watchLocalStatus, watchLocalEnvironments, readLocal, loadLocalEnvironments]);
   useEffect(() => {
     if (!ready && !defaultLocal && !acknowledged.current && nativeAvailable()) {
       native("workbenchReady")
@@ -303,16 +318,14 @@ function Environment({ context, refresh, children }) {
     runningAction.current = true;
     setBusy(name);
     setError("");
+    setQuickSwitchError("");
     setLocalLocked(false);
     try {
       await operation();
     } catch (e) {
       setLocalLocked(e.status === 423);
-      setError(
-        e.status === 423
-          ? "本机环境已锁定。请先返回本机解锁，再停止本机环境。"
-          : e.message,
-      );
+      if (name === "quick-local") setQuickSwitchError(e.message);
+      else setError(e.status === 423 ? "本机环境已锁定。请先返回本机解锁，再停止本机环境。" : e.message);
     } finally {
       runningAction.current = false;
       setBusy("");
@@ -327,6 +340,7 @@ function Environment({ context, refresh, children }) {
   const openSidebar = () => {
     setExpanded(true);
     setError("");
+    setQuickSwitchError("");
   };
   const cancel = async (pending = candidate) => {
     ++serial.current;
@@ -436,7 +450,7 @@ function Environment({ context, refresh, children }) {
         if (item && secret && (progress.connection?.host_key || progress.connection?.error_code === "deployment_required"))
           secretForTrust.current = { id: item.id, secret };
         await refresh();
-        return;
+        return progress;
       }
       await new Promise((resolve) => setTimeout(resolve, 350));
       if (!shellPresent.current || request !== serial.current) return;
@@ -449,6 +463,19 @@ function Environment({ context, refresh, children }) {
       progress = value.candidate;
     }
   }
+  const quickSwitch = (id) => act("quick-local", async () => {
+    // Pin the live controller so this shortcut cannot start a stopped environment.
+    const status = await api(`/client/local-status?${new URLSearchParams({ environment_id: id })}`);
+    if (!canAttachRunning(status)) {
+      await loadLocalEnvironments();
+      throw new Error(status.known && !status.running ? "本机环境已停止" : status.message || "本机状态待确认");
+    }
+    const failure = await requestTarget("local", { environmentID: id, controllerID: status.controller_id });
+    if (failure) {
+      await cancel(failure);
+      throw new Error(failure.connection?.message || "连接失败，请重试。");
+    }
+  });
   const trust = async () => {
     const saved = hosts.find((h) => h.id === connectionHostID);
     if (!saved || !connection.host_key)
@@ -562,11 +589,39 @@ function Environment({ context, refresh, children }) {
         ) : (
           <img className="brand-logo" src={logo} alt="" />
         )}
-        <strong title={ready ? hostName : undefined}>{ready ? (activeEnvironmentID === defaultEnvironmentID ? tr("默认环境") : hostName) : "Cage"}</strong>
-        {ready && (
-          <span className="client-toolbar-hint">
-            {remote ? tr("SSH · 云端运行") : tr("当前工作环境")}
-          </span>
+        {showQuickSwitch ? (
+          <div
+            className="client-environment-switcher"
+            role="group"
+            aria-label={tr("本机环境")}
+            aria-busy={busy === "quick-local" || undefined}
+          >
+            {runningEnvironments.map(({ id, name }) => {
+              const label = id === defaultEnvironmentID ? tr(name) : name;
+              return id === activeEnvironmentID ? (
+                <span key={id} className="client-environment-option" aria-current="true" title={label}>
+                  <Check size={14} aria-hidden="true" /><span>{label}</span>
+                </span>
+              ) : (
+                <button
+                  key={id}
+                  type="button"
+                  className="client-environment-option"
+                  title={`${tr("进入本机工作台")} · ${label}`}
+                  disabled={Boolean(busy || candidate || modalOpen)}
+                  onClick={() => quickSwitch(id)}
+                >
+                  {busy === "quick-local" && <LoaderCircle size={14} className="spin" aria-hidden="true" />}
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <>
+            <strong title={ready ? hostName : undefined}>{ready ? (activeEnvironmentID === defaultEnvironmentID ? tr("默认环境") : hostName) : "Cage"}</strong>
+            {ready && <span className="client-toolbar-hint">{remote ? tr("SSH · 云端运行") : tr("当前工作环境")}</span>}
+          </>
         )}
         {ready && !showHosts && (
           <button className="ssh-fallback" onClick={openSidebar} disabled={modalOpen || Boolean(busy) || verifying}>
@@ -575,6 +630,7 @@ function Environment({ context, refresh, children }) {
           </button>
         )}
       </header>}
+      {quickSwitchError && !showHosts && <p className="client-error error-message" role="alert">{tr(quickSwitchError)}</p>}
       {showBackground && (
         <div className="local-background" role="status">
           <Computer size={16} />
